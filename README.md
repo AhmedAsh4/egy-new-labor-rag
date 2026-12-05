@@ -2,12 +2,6 @@
 
 A Retrieval-Augmented Generation (RAG) system for answering questions about the New Egyptian Labor Law No. 14 of 2025.
 
-## 🌐 Try It Online
-
-**Live Demo**: [http://labor-egypt-rag.duckdns.org:8501/](http://labor-egypt-rag.duckdns.org:8501/)
-
-No installation required - try it directly in your browser!
-
 ## 🌟 Features
 
 - **Semantic Search**: Uses FAISS vector database with compatible embedding models for efficient document retrieval
