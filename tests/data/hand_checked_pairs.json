@@ -1,0 +1,26 @@
+{
+  "_note": "Pairs checked by hand from published commentary. Confirm each against the official texts once Law 12/2003 is in the repo, then set confirmed_against_text to true.",
+  "pairs": [
+    {
+      "new": "156",
+      "old": "12/2003:110",
+      "subject": "Ending an open-ended contract with written notice",
+      "evidence": "Commentary titles old art. 110 'إنهاء عقد العمل غير محدد المدة'; new art. 156 covers the same subject.",
+      "confirmed_against_text": false
+    },
+    {
+      "new": "164",
+      "old": "12/2003:118",
+      "subject": "Compensation for ending the contract without the notice period",
+      "evidence": "Commentary titles old art. 118 'التعويض عن إنهاء العقد دون مراعاة مهلة الإخطار' and quotes wording matching new art. 164.",
+      "confirmed_against_text": false
+    },
+    {
+      "new": "165",
+      "old": "12/2003:122",
+      "subject": "Compensation for unlawful dismissal (two months' wage per year minimum)",
+      "evidence": "Commentary says old art. 122 set at least two months' comprehensive wage per year of service, as new art. 165 does.",
+      "confirmed_against_text": false
+    }
+  ]
+}

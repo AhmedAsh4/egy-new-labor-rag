@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 LAW_ID = "14/2025"
+OLD_LAW_ID = "12/2003"
+OLD_LAW_TITLE_AR = "قانون العمل الصادر بالقانون رقم ١٢ لسنة ٢٠٠٣"
 LAW_TITLE_AR = "قانون العمل الصادر بالقانون رقم ١٤ لسنة ٢٠٢٥"
 LAW_TITLE_EN = "Labour Law issued by Law No. 14 of 2025"
 SOURCE_AR = "الجريدة الرسمية – العدد ١٨ (تابع) فى ٣ مايو سنة ٢٠٢٥"
@@ -255,3 +257,53 @@ def save_chunks(articles: list[Article], path: str | Path) -> None:
 def load_chunks(path: str | Path) -> list[Article]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     return [Article(**d) for d in data]
+
+
+# --- Law 12/2003 (the old law) -------------------------------------------------
+#
+# The old law's text is not in the repo yet (see data/files/old_law/README.md).
+# Its source format is unknown, so this parser only assumes article headings of
+# the forms "مادة (١)", "مادة ١ :", "المادة (1)" or "مادة 1 -" at the start of a
+# line, and validates the result against the expected article count.
+
+EXPECTED_OLD_LAW_ARTICLES = 257
+_OLD_HEADING = re.compile(r"^\s*(?:ال)?مادة\s*\(?\s*([٠-٩0-9]+)\s*\)?\s*[:\-–]?", re.MULTILINE)
+
+
+def old_article_id(number: int) -> str:
+    """Ids of old-law articles: '12/2003:47'. Law 14/2025 keeps its plain ids ('124')."""
+    return f"{OLD_LAW_ID}:{number}"
+
+
+def parse_old_law(raw_text: str) -> list[Article]:
+    text = normalize(raw_text)
+    heads = list(_OLD_HEADING.finditer(text))
+    articles: list[Article] = []
+    for i, m in enumerate(heads):
+        n = to_int(m.group(1))
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        body, _ = _strip_trailing_headings(text[m.end() : end].strip())
+        articles.append(
+            Article(
+                id=old_article_id(n),
+                law=OLD_LAW_ID,
+                kind="article",
+                number=n,
+                label_ar=f"مادة ({to_arabic_digits(n)}) من القانون رقم ١٢ لسنة ٢٠٠٣",
+                label_en=f"Article {n} of Law 12/2003",
+                content=body,
+            )
+        )
+    return articles
+
+
+def validate_old_law(articles: list[Article], expected: int = EXPECTED_OLD_LAW_ARTICLES) -> list[int]:
+    """Return the article numbers missing from 1..expected; raise on duplicates or empty text."""
+    numbers = [a.number for a in articles]
+    dupes = sorted({n for n in numbers if numbers.count(n) > 1})
+    if dupes:
+        raise ValueError(f"Duplicate old-law articles: {dupes}")
+    empty = [a.id for a in articles if not a.content.strip()]
+    if empty:
+        raise ValueError(f"Empty old-law articles: {empty}")
+    return sorted(set(range(1, expected + 1)) - set(numbers))

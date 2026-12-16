@@ -19,20 +19,27 @@ egy-new-labor-rag/
 ├── src/
 │   ├── app.py              # Streamlit frontend
 │   ├── api.py              # FastAPI backend
-│   ├── rag.py              # Retrieval + answer generation
+│   ├── rag.py              # Retrieval over both laws
+│   ├── llm.py              # OpenAI-compatible chat model settings (Groq default)
+│   ├── mapping.py          # Old/new article mapping (bge-m3 + LLM check)
+│   ├── agent/              # LangGraph agent: tools, graph, citation check
 │   ├── corpus.py           # Text cleanup and article splitting
 │   ├── embeddings.py       # bge-m3 on Cloudflare Workers AI
 │   ├── vector_index.py     # NumPy vector index
 │   └── calculators/        # Law 14/2025 calculation tools
 ├── scripts/
 │   ├── build_chunks.py     # labor law.txt -> chunks.json
-│   └── build_index.py      # chunks.json -> index.npz (needs Cloudflare keys)
+│   ├── build_index.py      # chunks -> index.npz (needs Cloudflare keys)
+│   └── map_articles.py     # index -> article_map.json (old/new mapping)
 ├── tests/                  # pytest, runs offline
 ├── data/
 │   ├── extract_text_from_pdf.py
 │   └── files/
 │       ├── chunks.json     # 311 articles (13 enactment + 298)
+│       ├── chunks_12_2003.json # Law 12/2003 articles (once its text is added)
+│       ├── old_law/        # where the Law 12/2003 text goes (see its README)
 │       ├── index.npz       # Vector index (built by scripts/build_index.py)
+│       ├── article_map.json # Old/new mapping (built by scripts/map_articles.py)
 │       └── labor law.txt   # Source legal text
 ├── docker/
 │   ├── Dockerfile
@@ -46,7 +53,7 @@ egy-new-labor-rag/
 
 ### Prerequisites
 
-- Python 3.10+
+- Python 3.11+ (LangGraph needs it; Docker uses 3.12)
 
 ### Installation
 
@@ -77,10 +84,17 @@ egy-new-labor-rag/
    # Split the law into articles (already committed in data/files/chunks.json)
    python -m scripts.build_chunks
 
-   # Embed the articles and write data/files/index.npz (needs CLOUDFLARE_* keys)
+   # Optional: add Law 12/2003 (see data/files/old_law/README.md), then
+   python -m scripts.build_chunks --old-text "data/files/old_law/law-12-2003.txt"
+
+   # Embed every law present and write data/files/index.npz (needs CLOUDFLARE_* keys)
    python -m scripts.build_index
+
+   # Optional, needs both laws: map new articles to old ones (LLM check needs LLM_API_KEY)
+   python -m scripts.map_articles          # or --no-llm for similarity only
    ```
    Until the index exists, `/ask` answers 503 and `/health` reports `"index_ready": false`.
+   Without `LLM_API_KEY`, `/ask` answers 503 too.
 
 6. **Run the tests** (no network or keys needed)
    ```bash
@@ -121,17 +135,23 @@ Content-Type: application/json
 }
 ```
 
+Optional `history`: up to 6 earlier turns, `[{"role": "user" | "assistant", "content": "..."}]`.
+
 **Response:**
 ```json
 {
-  "answer": "عدد أيام الإجازة السنوية للعامل هو 21 يوماً في السنة [Article 48]",
-  "related_questions": [
-    "ما هي شروط استحقاق الإجازة السنوية؟",
-    "هل يمكن تجميع الإجازات السنوية؟",
-    "ما هو تعويض الإجازة السنوية؟"
-  ]
+  "answer": "الإجازة السنوية ١٥ يوم في أول سنة ... [مادة ١٢٤]",
+  "related_questions": ["...", "...", "..."],
+  "citations": [{"id": "124", "law": "14/2025", "label_ar": "...", "label_en": "Article 124"}],
+  "grounded": true
 }
 ```
+
+`answer` and `related_questions` are what the React frontend reads. `grounded` is false when
+the agent could not back its answer with articles; the answer is then a short fallback.
+
+Errors: 422 bad input, 429 busy (two answers at a time), 503 index or LLM key missing,
+502 the LLM or embedding call failed.
 
 ### Health Check
 ```bash
@@ -142,17 +162,23 @@ GET http://localhost:8000/health
 
 - **Embeddings**: `@cf/baai/bge-m3` on Cloudflare Workers AI (1024 dimensions)
 - **Vector index**: NumPy, exact cosine search (about 0.6 MB for the whole law)
-- **LLM**: any OpenAI-compatible chat endpoint (`LLM_URL`, `LLM_MODEL`, `LLM_API_KEY`)
+- **LLM**: any OpenAI-compatible chat endpoint (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); default Groq `openai/gpt-oss-120b`
+- **Agent**: LangGraph (tool calling, citation check)
 - **Backend**: FastAPI
 - **Frontend**: Streamlit
 
-## 📊 RAG Pipeline
+## 📊 Agent pipeline
 
-1. **Query Embedding**: user query → bge-m3 → 1024-dim vector
-2. **Vector Search**: top 5 articles of Law 14/2025 by cosine similarity (each row records its law, so Law 12/2003 can be added later)
-3. **Context Building**: retrieved articles plus the definitions in articles 1 and 2
-4. **Answer Generation**: the LLM answers from those articles with citations
-5. **Related Questions**: the LLM suggests 3 follow-ups
+1. The LangGraph agent gets the question (and recent history) and calls tools:
+   `search_law` (bge-m3 + NumPy index, filtered to Law 14/2025 or 12/2003), the four
+   calculators, and `compare_old_new` (needs `article_map.json`).
+2. At most 4 tool rounds.
+3. **Citation check**: the answer must cite at least one article, and only articles a tool
+   returned. Otherwise the agent gets one correction; after that a fallback answer is sent.
+4. A second LLM call suggests 3 related questions (skipped for fallback answers).
+
+Citation forms: `[Article 124]` / `[مادة ١٢٤]`, `[Enactment article 4]` / `[مادة إصدار ٤]`,
+`[Article 47 of Law 12/2003]` / `[مادة ٤٧ من قانون ١٢ لسنة ٢٠٠٣]`.
 
 ## 🧮 Calculation tools
 
