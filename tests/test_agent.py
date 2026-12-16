@@ -6,7 +6,7 @@ pytest.importorskip("langgraph")
 
 from langchain_core.messages import HumanMessage, ToolMessage  # noqa: E402
 
-from src.agent import build_graph, make_tools, related_questions, run_agent  # noqa: E402
+from src.agent import build_graph, make_tools, run_agent  # noqa: E402
 from src.agent.graph import MAX_TOOL_ROUNDS  # noqa: E402
 from tests.fake_llm import ScriptedChatModel, tool_call  # noqa: E402
 
@@ -84,13 +84,6 @@ def test_history_is_passed_to_the_model(rag):
     run_agent(graph, "and after 10 years?", [{"role": "user", "content": "leave?"}, {"role": "assistant", "content": "15 days"}])
     first = model.seen[0]
     assert [type(m).__name__ for m in first[1:]] == ["HumanMessage", "AIMessage", "HumanMessage"]
-
-
-def test_related_questions():
-    model = ScriptedChatModel(responses=["1. What about sick leave?\n2) Can leave be carried over?\n- Is leave paid?\nok"], seen=[])
-    assert related_questions(model, "leave?", "15 days") == ["What about sick leave?", "Can leave be carried over?", "Is leave paid?"]
-    broken = ScriptedChatModel(responses=[RuntimeError("down")], seen=[])
-    assert related_questions(broken, "leave?", "x") == []
 
 
 def test_model_errors_propagate(rag):

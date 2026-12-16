@@ -24,19 +24,18 @@ def test_ask_returns_the_frontend_contract_plus_citations(rag):
     responses = [
         tool_call("search_law", {"query": rag.articles["124"].content}),
         "Annual leave is 15 days [Article 124].",
-        "What about sick leave?\nCan I carry leave over?\nIs leave paid?",
     ]
     r = client(rag, responses).post("/ask", json={"query": "How many leave days?"})
     assert r.status_code == 200
     body = r.json()
     assert body["answer"] == "Annual leave is 15 days [Article 124]."
-    assert body["related_questions"] == ["What about sick leave?", "Can I carry leave over?", "Is leave paid?"]
+    assert body["related_questions"] == []  # dropped: no second LLM call
     assert body["grounded"] is True
     assert body["citations"][0]["id"] == "124" and body["citations"][0]["law"] == "14/2025"
     assert body["citations"][0]["label_ar"]
 
 
-def test_ungrounded_answer_skips_related_questions(rag):
+def test_ungrounded_answer_has_no_citations(rag):
     r = client(rag, ["no cite", "still no cite"]).post("/ask", json={"query": "leave?"})
     assert r.status_code == 200
     assert r.json()["grounded"] is False and r.json()["related_questions"] == [] and r.json()["citations"] == []
@@ -111,3 +110,13 @@ def test_health(rag, monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     body = client(rag).get("/health").json()
     assert body == {"status": "healthy", "index_ready": True, "laws": ["14/2025"], "mapping_ready": False, "llm_configured": False}
+
+
+def test_cors_allows_the_site_and_dev_servers_only(rag, monkeypatch):
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+    c = client(rag)
+    for origin in ("https://rag.ahmedashraaff.dev", "http://localhost:5173"):
+        r = c.options("/ask", headers={"Origin": origin, "Access-Control-Request-Method": "POST"})
+        assert r.headers.get("access-control-allow-origin") == origin
+    r = c.options("/ask", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
+    assert "access-control-allow-origin" not in r.headers

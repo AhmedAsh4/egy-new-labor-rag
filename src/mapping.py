@@ -9,7 +9,10 @@ Two stages:
    amended or new. Its choice must be one of the candidates.
 
 Without a chat model the mapping keeps the top candidate and marks the pair
-``unverified``. Every pair starts with ``checked_by_hand: false``.
+``unverified``, but only if its similarity reaches ``MIN_SIMILARITY``; below
+that the new article is left ``unpaired`` (old_id null, candidates kept for
+review). With a chat model the threshold is not applied: the model judges every
+candidate set. Every pair starts with ``checked_by_hand: false``.
 """
 
 from __future__ import annotations
@@ -23,8 +26,15 @@ from typing import Any
 from src.corpus import LAW_ID, OLD_LAW_ID, Article
 from src.vector_index import VectorIndex
 
-RELATIONS = ("same", "amended", "new", "unverified")
+RELATIONS = ("same", "amended", "new", "unverified", "unpaired")
 K_CANDIDATES = 3
+# Cosine similarity (bge-m3) needed to pair articles without an LLM check.
+# Provisional: bge-m3 scores between Arabic texts on the same legal subject
+# usually sit well above 0.6, while unrelated passages from the same domain
+# (both are labour law) tend to land around 0.4-0.55. 0.6 keeps the likely
+# pairs and leaves borderline ones for review. Re-tune it once real scores
+# exist: look at the score distribution of the hand-checked pairs.
+MIN_SIMILARITY = 0.6
 
 JUDGE_PROMPT = """You compare Egyptian labour law articles.
 New article (Law 14/2025, {new_label}):
@@ -133,6 +143,7 @@ def build_mapping(
     index: VectorIndex,
     llm: Any | None = None,
     k: int = K_CANDIDATES,
+    min_similarity: float = MIN_SIMILARITY,
 ) -> Mapping:
     """Map every Law 14/2025 article (enactment articles excluded) to the old law."""
     new_articles = [a for a in articles.values() if a.law == LAW_ID and a.kind == "article"]
@@ -167,6 +178,9 @@ def build_mapping(
                 pair.summary_en = verdict["summary_en"]
                 pair.confidence = verdict["confidence"]
                 pair.method = "embedding+llm"
+        if llm is None and cands and cands[0].score < min_similarity:
+            pair.old_id = pair.old_number = pair.similarity = None
+            pair.relation = "unpaired"
         pairs.append(pair)
 
     matched = {p.old_id for p in pairs if p.old_id}
@@ -174,7 +188,12 @@ def build_mapping(
         (a.id for a in articles.values() if a.law == OLD_LAW_ID and a.id not in matched),
         key=lambda i: int(i.split(":")[1]),
     )
-    meta = {"embedding_model": index.model, "candidates_per_article": k, "llm_checked": llm is not None}
+    meta = {
+        "embedding_model": index.model,
+        "candidates_per_article": k,
+        "llm_checked": llm is not None,
+        "min_similarity": None if llm is not None else min_similarity,
+    }
     return Mapping(pairs, removed, meta)
 
 

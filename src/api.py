@@ -1,7 +1,8 @@
 """FastAPI service for the labour-law assistant.
 
 ``POST /ask`` keeps the contract the frontend uses: ``{"query": "..."}`` in,
-``{"answer": "...", "related_questions": [...]}`` out. It adds optional
+``{"answer": "...", "related_questions": []}`` out (related questions are
+not generated, to save an LLM call; the key stays so the UI keeps working). It adds optional
 ``history`` (earlier turns) and returns ``citations`` and ``grounded`` too.
 """
 
@@ -31,6 +32,7 @@ MAX_HISTORY_MESSAGES = 6
 MAX_HISTORY_CHARS = 6000
 MAX_CONCURRENT = 2  # complete /ask pipelines at once; sized for a ~1 GB VM
 MAPPING_FILE = Path("data/files/article_map.json")
+DEFAULT_ORIGINS = "https://rag.ahmedashraaff.dev,http://localhost:5173,http://localhost:4173"
 
 
 class Turn(BaseModel):
@@ -66,7 +68,7 @@ class Citation(BaseModel):
 
 class AskResponse(BaseModel):
     answer: str
-    related_questions: list[str]
+    related_questions: list[str] = Field(default_factory=list)  # always empty for now
     citations: list[Citation]
     grounded: bool
 
@@ -80,7 +82,7 @@ def create_app(
     model_factory: Callable[[], Any] = make_chat_model,
     mapping: Mapping | None = None,
 ) -> FastAPI:
-    from src.agent import build_graph, make_tools, related_questions, run_agent
+    from src.agent import build_graph, make_tools, run_agent
 
     rag = rag or LaborRAG()
     mapping = mapping if mapping is not None else load_mapping()
@@ -98,7 +100,7 @@ def create_app(
         return state["model"], state["graph"]
 
     app = FastAPI(title="Egyptian Labor Law Assistant API")
-    origins = [o.strip() for o in os.environ.get("ALLOWED_ORIGINS", "*").split(",") if o.strip()]
+    origins = [o.strip() for o in (os.environ.get("ALLOWED_ORIGINS") or DEFAULT_ORIGINS).split(",") if o.strip()]
     app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["Content-Type"])
 
     @app.post("/ask", response_model=AskResponse)
@@ -108,15 +110,14 @@ def create_app(
         try:
             if not rag.ready:
                 raise IndexNotReady("The vector index has not been built yet.")
-            model, graph = agent_parts()
+            _, graph = agent_parts()
             result = run_agent(graph, req.query, [t.model_dump() for t in req.history])
-            related = related_questions(model, req.query, result.answer) if result.grounded else []
             citations = [
                 Citation(id=a.id, law=a.law, label_ar=a.label_ar, label_en=a.label_en)
                 for a in (rag.get(i) for i in result.citations)
                 if a is not None
             ]
-            return AskResponse(answer=result.answer, related_questions=related, citations=citations, grounded=result.grounded)
+            return AskResponse(answer=result.answer, related_questions=[], citations=citations, grounded=result.grounded)
         except (IndexNotReady, LLMNotConfigured) as e:
             raise HTTPException(status_code=503, detail=str(e))
         except HTTPException:

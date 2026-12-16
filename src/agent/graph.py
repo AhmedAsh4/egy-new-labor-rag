@@ -169,20 +169,3 @@ def run_agent(graph: Any, query: str, history: list[dict[str, str]] | None = Non
         tools_used=tools_used,
         evidence=state["evidence"],
     )
-
-
-RELATED_PROMPT = """Suggest exactly 3 short follow-up questions (under 15 words each) a worker might ask next about Egyptian labour law, in {language}, one per line, no numbering.
-
-Question: {question}
-Answer: {answer}"""
-
-
-def related_questions(model: Any, question: str, answer: str) -> list[str]:
-    """Three follow-up questions for the UI chips; [] if the call fails."""
-    language = "Arabic" if is_arabic(question) else "English"
-    try:
-        reply = model.invoke(RELATED_PROMPT.format(language=language, question=question, answer=answer[:600]))
-    except Exception:
-        return []
-    lines = [line.strip().lstrip("0123456789.-) •") for line in str(reply.content).splitlines()]
-    return [line for line in lines if len(line) > 5][:3]

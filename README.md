@@ -91,7 +91,7 @@ egy-new-labor-rag/
    python -m scripts.build_index
 
    # Optional, needs both laws: map new articles to old ones (LLM check needs LLM_API_KEY)
-   python -m scripts.map_articles          # or --no-llm for similarity only
+   python -m scripts.map_articles          # or --no-llm: similarity only, pairs below 0.6 left unpaired
    ```
    Until the index exists, `/ask` answers 503 and `/health` reports `"index_ready": false`.
    Without `LLM_API_KEY`, `/ask` answers 503 too.
@@ -141,13 +141,14 @@ Optional `history`: up to 6 earlier turns, `[{"role": "user" | "assistant", "con
 ```json
 {
   "answer": "الإجازة السنوية ١٥ يوم في أول سنة ... [مادة ١٢٤]",
-  "related_questions": ["...", "...", "..."],
+  "related_questions": [],
   "citations": [{"id": "124", "law": "14/2025", "label_ar": "...", "label_en": "Article 124"}],
   "grounded": true
 }
 ```
 
-`answer` and `related_questions` are what the React frontend reads. `grounded` is false when
+`answer` and `related_questions` are what the React frontend reads; `related_questions` is
+always empty for now (it would cost a second LLM call per answer). `grounded` is false when
 the agent could not back its answer with articles; the answer is then a short fallback.
 
 Errors: 422 bad input, 429 busy (two answers at a time), 503 index or LLM key missing,
@@ -175,7 +176,6 @@ GET http://localhost:8000/health
 2. At most 4 tool rounds.
 3. **Citation check**: the answer must cite at least one article, and only articles a tool
    returned. Otherwise the agent gets one correction; after that a fallback answer is sent.
-4. A second LLM call suggests 3 related questions (skipped for fallback answers).
 
 Citation forms: `[Article 124]` / `[مادة ١٢٤]`, `[Enactment article 4]` / `[مادة إصدار ٤]`,
 `[Article 47 of Law 12/2003]` / `[مادة ٤٧ من قانون ١٢ لسنة ٢٠٠٣]`.

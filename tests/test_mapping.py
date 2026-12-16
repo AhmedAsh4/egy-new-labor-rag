@@ -3,7 +3,7 @@ import json
 import numpy as np
 
 from src.corpus import Article
-from src.mapping import Mapping, build_mapping, diff_segments, parse_judgement
+from src.mapping import MIN_SIMILARITY, Mapping, build_mapping, diff_segments, parse_judgement
 from src.vector_index import VectorIndex
 from tests.fakes import FakeEmbedder
 
@@ -41,13 +41,33 @@ class FakeJudge:
 
 def test_similarity_only_mapping():
     articles = {a.id: a for a in NEW + OLD}
-    m = build_mapping(articles, index_for(NEW + OLD), llm=None, k=2)
+    m = build_mapping(articles, index_for(NEW + OLD), llm=None, k=2, min_similarity=0.0)
     by = {p.new_id: p for p in m.pairs}
     assert by["10"].old_id == "12/2003:47"
     assert by["11"].old_id == "12/2003:118"
     assert all(p.relation == "unverified" and p.method == "embedding-only" for p in m.pairs)
     assert all(not p.checked_by_hand for p in m.pairs)
     assert m.meta["llm_checked"] is False
+
+
+def test_weak_matches_are_left_unpaired_without_an_llm():
+    articles = {a.id: a for a in NEW + OLD}
+    m = build_mapping(articles, index_for(NEW + OLD), llm=None, k=2)  # default MIN_SIMILARITY
+    by = {p.new_id: p for p in m.pairs}
+    assert by["11"].relation == "unverified" and by["11"].old_id == "12/2003:118"
+    # article 12 shares no words with any old article
+    assert by["12"].relation == "unpaired"
+    assert by["12"].old_id is None and by["12"].similarity is None
+    assert by["12"].candidates, "candidates stay in the file for review"
+    assert m.meta["min_similarity"] == MIN_SIMILARITY
+    assert "12/2003:200" in m.removed_old
+
+
+def test_threshold_is_ignored_when_the_llm_judges():
+    articles = {a.id: a for a in NEW + OLD}
+    judge = FakeJudge(['{"match": "12/2003:200", "relation": "amended"}'] * 3)
+    m = build_mapping(articles, index_for(NEW + OLD), llm=judge, k=3, min_similarity=0.99)
+    assert all(p.old_id == "12/2003:200" for p in m.pairs) and m.meta["min_similarity"] is None
 
 
 def test_llm_check_confirms_amends_and_marks_new():
@@ -87,7 +107,7 @@ def test_parse_judgement_validation():
 
 def test_mapping_json_round_trip():
     articles = {a.id: a for a in NEW + OLD}
-    m = build_mapping(articles, index_for(NEW + OLD), k=2)
+    m = build_mapping(articles, index_for(NEW + OLD), k=2, min_similarity=0.0)
     back = Mapping.from_json(m.to_json())
     assert back.by_new("10").old_id == m.by_new("10").old_id
     assert "11" in [p.new_id for p in back.by_old("12/2003:118")]

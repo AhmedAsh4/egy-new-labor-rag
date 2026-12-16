@@ -9,7 +9,6 @@ from .citations import extract_citations
 _LAZY = {
     "AgentAnswer": "graph",
     "build_graph": "graph",
-    "related_questions": "graph",
     "run_agent": "graph",
     "make_tools": "tools",
 }
@@ -23,4 +22,4 @@ def __getattr__(name: str):
     raise AttributeError(name)
 
 
-__all__ = ["AgentAnswer", "build_graph", "extract_citations", "make_tools", "related_questions", "run_agent"]
+__all__ = ["AgentAnswer", "build_graph", "extract_citations", "make_tools", "run_agent"]
