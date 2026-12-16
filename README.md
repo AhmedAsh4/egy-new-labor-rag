@@ -4,8 +4,8 @@ A Retrieval-Augmented Generation (RAG) system for answering questions about the 
 
 ## 🌟 Features
 
-- **Semantic Search**: Uses FAISS vector database with compatible embedding models for efficient document retrieval
-- **Advanced Reranking**: Implements compatible reranking models for improved result relevance
+- **Semantic Search**: bge-m3 embeddings (Cloudflare Workers AI) and a small NumPy vector index over every article, including the 13 enactment articles
+- **Calculation tools**: end-of-service amounts, annual leave, notice and overtime under Law 14/2025, each with step-by-step working and article citations (`src/calculators/`)
 - **Smart Answer Generation**: Powered by compatible language models for accurate, citation-backed responses
 - **Bilingual Support**: Handles both Arabic and English queries seamlessly
 - **Related Questions**: Automatically generates contextual follow-up questions
@@ -19,14 +19,20 @@ egy-new-labor-rag/
 ├── src/
 │   ├── app.py              # Streamlit frontend
 │   ├── api.py              # FastAPI backend
-│   └── rag.py              # Core RAG implementation
+│   ├── rag.py              # Retrieval + answer generation
+│   ├── corpus.py           # Text cleanup and article splitting
+│   ├── embeddings.py       # bge-m3 on Cloudflare Workers AI
+│   ├── vector_index.py     # NumPy vector index
+│   └── calculators/        # Law 14/2025 calculation tools
+├── scripts/
+│   ├── build_chunks.py     # labor law.txt -> chunks.json
+│   └── build_index.py      # chunks.json -> index.npz (needs Cloudflare keys)
+├── tests/                  # pytest, runs offline
 ├── data/
-│   ├── chunk_data.py       # Text chunking utilities
-│   ├── creating_indexes.py # FAISS index creation
 │   ├── extract_text_from_pdf.py
 │   └── files/
-│       ├── chunks.json     # Preprocessed text chunks
-│       ├── index.faiss     # Vector database
+│       ├── chunks.json     # 311 articles (13 enactment + 298)
+│       ├── index.npz       # Vector index (built by scripts/build_index.py)
 │       └── labor law.txt   # Source legal text
 ├── docker/
 │   ├── Dockerfile
@@ -40,7 +46,7 @@ egy-new-labor-rag/
 
 ### Prerequisites
 
-- Python 3.8+
+- Python 3.10+
 
 ### Installation
 
@@ -64,16 +70,22 @@ egy-new-labor-rag/
    pip install -r requirements.txt
    ```
 
-4. **Prepare data (if needed)**
+4. **Configure keys**: copy `.env.example` to `.env` and fill in the Cloudflare and LLM settings.
+
+5. **Prepare data**
    ```bash
-   # Extract text from PDF
-   python data/extract_text_from_pdf.py
-   
-   # Create chunks
-   python data/chunk_data.py
-   
-   # Build FAISS index
-   python data/creating_indexes.py
+   # Split the law into articles (already committed in data/files/chunks.json)
+   python -m scripts.build_chunks
+
+   # Embed the articles and write data/files/index.npz (needs CLOUDFLARE_* keys)
+   python -m scripts.build_index
+   ```
+   Until the index exists, `/ask` answers 503 and `/health` reports `"index_ready": false`.
+
+6. **Run the tests** (no network or keys needed)
+   ```bash
+   pip install -r requirements-dev.txt
+   pytest
    ```
 
 ### Running the Application
@@ -128,21 +140,35 @@ GET http://localhost:8000/health
 
 ## 🛠️ Tech Stack
 
-- **Embedding Model**: Compatible embedding model (e.g., Qwen3-Embedding-8B, 4096 dimensions)
-- **Reranking Model**: Compatible reranking model (e.g., BGE-Reranker-v2-m3)
-- **LLM**: Compatible language model (e.g., DeepSeek-V3)
-- **Vector DB**: FAISS (Facebook AI Similarity Search)
+- **Embeddings**: `@cf/baai/bge-m3` on Cloudflare Workers AI (1024 dimensions)
+- **Vector index**: NumPy, exact cosine search (about 0.6 MB for the whole law)
+- **LLM**: any OpenAI-compatible chat endpoint (`LLM_URL`, `LLM_MODEL`, `LLM_API_KEY`)
 - **Backend**: FastAPI
 - **Frontend**: Streamlit
 
 ## 📊 RAG Pipeline
 
-1. **Query Embedding**: User query → Compatible embedding model → 4096-dim vector
-2. **Vector Search**: FAISS retrieves top 50 similar chunks
-3. **Reranking**: Compatible reranking model refines to top 5 most relevant
-4. **Context Building**: Combines retrieved articles with legal definitions
-5. **Answer Generation**: Compatible language model generates response with citations
-6. **Related Questions**: Language model generates 3 contextual follow-ups
+1. **Query Embedding**: user query → bge-m3 → 1024-dim vector
+2. **Vector Search**: top 5 articles of Law 14/2025 by cosine similarity (each row records its law, so Law 12/2003 can be added later)
+3. **Context Building**: retrieved articles plus the definitions in articles 1 and 2
+4. **Answer Generation**: the LLM answers from those articles with citations
+5. **Related Questions**: the LLM suggests 3 follow-ups
+
+## 🧮 Calculation tools
+
+```python
+from src.calculators import annual_leave, end_of_service, notice, overtime
+
+r = notice(monthly_wage=6000, ended_by="employer")
+r.amount          # Decimal('18000.00')
+r.steps           # working, each step with its articles
+r.articles        # ['156', '164']
+r.open_questions  # readings that still need checking
+```
+
+Every figure comes from the law text and cites its article. Where the text is
+unclear the calculators leave the amount open instead of guessing; list those
+open questions with `python -m src.calculators`.
 
 ## 🤝 Contributing
 

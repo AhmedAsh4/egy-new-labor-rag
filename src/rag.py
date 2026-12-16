@@ -1,396 +1,161 @@
-import json
+"""Retrieval-augmented answers over Egyptian labour law.
+
+Retrieval: the query is embedded with bge-m3 on Cloudflare Workers AI and
+matched against a NumPy index of the law's articles (see src/vector_index.py).
+
+Generation: any OpenAI-compatible chat-completions endpoint, configured with
+``LLM_URL``, ``LLM_API_KEY`` and ``LLM_MODEL``. Choosing the free generation
+provider is a separate step; nothing here depends on a specific vendor.
+"""
+
+from __future__ import annotations
+
 import logging
 import os
-import sys
+import re
+from dataclasses import dataclass
+from pathlib import Path
 
-import faiss
-import numpy as np
 import requests
 from dotenv import load_dotenv
 
+from src.corpus import LAW_ID, Article, load_chunks
+from src.embeddings import CloudflareEmbedder, Embedder
+from src.vector_index import VectorIndex, corpus_fingerprint
+
 load_dotenv()
 
-logging.basicConfig(
-    level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
-)
 logger = logging.getLogger(__name__)
+
+DEFAULT_CHUNKS = Path("data/files/chunks.json")
+DEFAULT_INDEX = Path("data/files/index.npz")
+TOP_K = 5
+LLM_TIMEOUT_S = 90
+# Article 1 (definitions) and article 2 (year = 365 days, month = 30 days) apply to every answer.
+REFERENCE_IDS = ("1", "2")
+
+
+class IndexNotReady(RuntimeError):
+    """The vector index has not been built yet (see scripts/build_index.py)."""
+
+
+@dataclass
+class Retrieved:
+    article: Article
+    score: float
 
 
 class LaborRAG:
-    """Retrieval-Augmented Generation system for Egyptian Labor Law queries.
-
-    This class implements a complete RAG pipeline that uses FAISS for vector search,
-    embedding models for query encoding, reranking for result refinement, and an LLM
-    for generating answers based on retrieved legal articles.
-    """
-
-    # API endpoints
-    EMBEDDING_URL = os.environ.get("EMBEDDING_URL")
-    RERANK_URL = os.environ.get("RERANK_URL")
-    LLM_URL = os.environ.get("LLM_URL")
-
-    # Model names
-    EMBEDDING_MODEL = "Qwen/Qwen3-Embedding-8B"
-    RERANK_MODEL = "BAAI/bge-reranker-v2-m3"
-    LLM_MODEL = "deepseek-ai/DeepSeek-V3-0324-Free"
-
-    def __init__(self, chunks_file, index_file):
-        """Initialize the LaborRAG system.
-
-        Args:
-            chunks_file: Path to JSON file containing text chunks with article IDs.
-            index_file: Path to FAISS index file containing vector embeddings.
-        """
-        self.chunks_file = chunks_file
-        self.index_file = index_file
-        self.api_key = os.environ.get("MEGANOVA_API_KEY")
-        self.index_result_count = 50
-        self.rerank_result_count = 5
-        self.embedding_dim = 4096
-        self.index = None
-        self.chunks = None
-        self.load_files()
-
-    def load_files(self):
-        """Load FAISS index and text chunks from disk.
-
-        Raises:
-            FileNotFoundError: If index or chunks file is not found.
-            SystemExit: Exits the program if files are missing.
-        """
-        try:
-            self.index = faiss.read_index(self.index_file)
-            with open(self.chunks_file, "r", encoding="utf-8") as f:
-                self.chunks = json.load(f)
-            logger.info(
-                f"Loaded {self.index.ntotal} vectors and {len(self.chunks)} text chunks."
-            )
-        except FileNotFoundError:
-            logger.error(
-                "Error: index.faiss or chunks.json not found. Run ingest first."
-            )
-            sys.exit(1)
-
-    def make_request(self, data_dict, url):
-        """Make an authenticated POST request to the API.
-
-        Args:
-            data_dict: Dictionary containing request payload.
-            url: API endpoint URL.
-
-        Returns:
-            Response object from the API call.
-        """
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self.api_key}",
-        }
-        response = requests.post(url, headers=headers, json=data_dict)
-        return response
-
-    def embed_query(self, query):
-        """Convert query text into a vector embedding.
-
-        Args:
-            query: Text query to embed.
-
-        Returns:
-            List of floats representing the query embedding.
-
-        Raises:
-            Exception: If the embedding API call fails.
-        """
-        embedding_data = {"model": self.EMBEDDING_MODEL, "input": [query]}
-
-        response = self.make_request(embedding_data, self.EMBEDDING_URL)
-        if response.status_code == 200:
-            embeddings = response.json()["data"]
-            return embeddings[0]["embedding"]
+    def __init__(
+        self,
+        chunks_file: str | Path = DEFAULT_CHUNKS,
+        index_file: str | Path = DEFAULT_INDEX,
+        embedder: Embedder | None = None,
+        top_k: int = TOP_K,
+    ) -> None:
+        self.articles = {a.id: a for a in load_chunks(chunks_file)}
+        self.top_k = top_k
+        self._embedder = embedder
+        self.index: VectorIndex | None = None
+        index_file = Path(index_file)
+        if index_file.exists():
+            self.index = VectorIndex.load(index_file)
+            self._check_index(list(self.articles.values()))
+            logger.info("Loaded %d vectors (%s) and %d articles.", len(self.index), self.index.model, len(self.articles))
         else:
-            raise Exception(
-                f"Embedding API failed: {response.status_code} - {response.text}"
-            )
+            logger.warning("No vector index at %s; run `python -m scripts.build_index` once Cloudflare keys exist.", index_file)
 
-    def search_index(self, query_embedding):
-        """Search FAISS index for similar document chunks.
+    def _check_index(self, articles: list[Article]) -> None:
+        assert self.index is not None
+        expected = corpus_fingerprint([a.embedding_text for a in articles])
+        if self.index.fingerprint != expected:
+            raise ValueError("index.npz was built from different chunks; rebuild it with scripts/build_index.py")
 
-        Args:
-            query_embedding: Vector embedding of the query.
+    @property
+    def ready(self) -> bool:
+        return self.index is not None
 
-        Returns:
-            List of dictionaries containing article IDs and content.
-            Returns empty list if no valid results found or indices are out of bounds.
-        """
-        q_np = np.array([query_embedding]).astype("float32")
-        faiss.normalize_L2(q_np)
-        _, indices = self.index.search(q_np, self.index_result_count)
-        results = []
-        for idx in indices[0]:
-            if idx < 0 or idx >= len(self.chunks):
-                logger.error(
-                    f"Index {idx} is out of bounds for chunks list (length: {len(self.chunks)}). "
-                    "FAISS index and chunks are out of sync."
-                )
-                continue
-            try:
-                results.append(
-                    {
-                        "id": self.chunks[idx]["id"],
-                        "content": self.chunks[idx]["content"],
-                    }
-                )
-            except (KeyError, IndexError) as e:
-                logger.error(f"Error accessing chunk at index {idx}: {e}")
-                continue
+    @property
+    def embedder(self) -> Embedder:
+        if self._embedder is None:
+            self._embedder = CloudflareEmbedder()
+        return self._embedder
 
-        if not results:
-            logger.error("No valid results retrieved from index. Returning empty list.")
-            return []
+    def retrieve(self, query: str, k: int | None = None, law: str | None = LAW_ID) -> list[Retrieved]:
+        if self.index is None:
+            raise IndexNotReady("The vector index has not been built yet.")
+        vector = self.embedder.embed([query])[0]
+        hits = self.index.search(vector, k or self.top_k, law=law)
+        return [Retrieved(self.articles[h.id], h.score) for h in hits if h.id in self.articles]
 
-        logger.info(f"Retrieved {len(results)} results from index.")
-        return results
+    def build_prompt(self, user_query: str, retrieved: list[Retrieved]) -> str:
+        reference = "\n\n".join(
+            f"[{self.articles[i].label_en}]:\n{self.articles[i].content}" for i in REFERENCE_IDS if i in self.articles
+        )
+        context = "\n\n".join(f"[{r.article.label_en}] ({r.article.label_ar}):\n{r.article.content}" for r in retrieved)
+        return f"""### ROLE
+You are an expert legal assistant for Egyptian Labour Law No. 14 of 2025.
+Answer the user's query strictly from the provided articles.
 
-    def rerank_results(self, query, documents):
-        """Rerank search results using a dedicated reranking model.
+### REFERENCE DEFINITIONS
+{reference}
 
-        Args:
-            query: Original user query text.
-            documents: List of document dictionaries from search_index.
+### RELEVANT ARTICLES
+{context}
 
-        Returns:
-            List of reranked documents with relevance scores and article IDs.
-            Returns empty list if no documents provided or reranking fails.
+### USER QUERY
+{user_query}
 
-        Raises:
-            Exception: If the reranking API call fails.
-        """
-        if not documents:
-            logger.warning("No documents provided for reranking. Returning empty list.")
-            return []
+### INSTRUCTIONS
+1. Use the reference definitions to interpret legal terms.
+2. Answer using only the relevant articles above.
+3. Use short sections and bullet points where they help.
+4. Cite the article after every claim, e.g. [Article 124]; for enactment articles, [Enactment article 4]. In Arabic answers, cite in Arabic, e.g. [مادة ١٢٤].
+5. Answer in the language of the query.
+6. If the articles do not contain the answer, say so in the language of the query. Do not invent rules.
+7. Give legal information, not legal advice.
 
-        # Extract content for reranking API
-        doc_contents = [doc["content"] for doc in documents]
-        rerank_data = {
-            "model": self.RERANK_MODEL,
-            "query": query,
-            "documents": doc_contents,
-            "top_n": self.rerank_result_count,
-        }
-        response = self.make_request(rerank_data, self.RERANK_URL)
-        logger.info(f"Rerank API response status: {response.status_code}")
-        if response.status_code == 200:
-            result = response.json()
-            # Add article IDs back to reranked results
-            reranked_with_ids = []
-            for item in result["results"]:
-                original_index = item["index"]
-                if original_index < 0 or original_index >= len(documents):
-                    logger.error(
-                        f"Rerank result index {original_index} is out of bounds for documents list "
-                        f"(length: {len(documents)}). Skipping this result."
-                    )
-                    continue
-                try:
-                    reranked_with_ids.append(
-                        {
-                            "document": item["document"],
-                            "relevance_score": item.get("relevance_score", 0),
-                            "article_id": documents[original_index]["id"],
-                        }
-                    )
-                except (KeyError, IndexError) as e:
-                    logger.error(
-                        f"Error accessing document at index {original_index}: {e}"
-                    )
-                    continue
+### ANSWER
+"""
 
-            if not reranked_with_ids:
-                logger.warning(
-                    "No valid reranked results after processing. Returning empty list."
-                )
+    def call_llm(self, prompt: str, temperature: float = 0.0, max_tokens: int | None = None) -> str:
+        url = os.environ.get("LLM_URL")
+        model = os.environ.get("LLM_MODEL")
+        if not url or not model:
+            raise RuntimeError("Set LLM_URL and LLM_MODEL (and LLM_API_KEY) for answer generation.")
+        payload: dict = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": temperature}
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+        res = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {os.environ.get('LLM_API_KEY', '')}"},
+            json=payload,
+            timeout=LLM_TIMEOUT_S,
+        )
+        if res.status_code != 200:
+            raise RuntimeError(f"LLM API failed: {res.status_code} - {res.text[:300]}")
+        return res.json()["choices"][0]["message"]["content"]
 
-            return reranked_with_ids
-        else:
-            raise Exception(
-                f"Rerank API failed: {response.status_code} - {response.text}"
-            )
+    def run_query(self, query: str) -> str:
+        retrieved = self.retrieve(query)
+        if not retrieved:
+            return ""
+        return self.call_llm(self.build_prompt(query, retrieved))
 
-    def build_prompt(self, user_query, reranked_results, reference_chunk):
-        """Construct the LLM prompt with context and instructions.
+    def generate_related_questions(self, original_query: str, answer: str) -> list[str]:
+        arabic = sum(1 for c in original_query if "\u0600" <= c <= "\u06ff")
+        letters = sum(1 for c in original_query if c.isalpha())
+        language = "Arabic" if letters and arabic / letters > 0.5 else "English"
+        prompt = f"""Based on this Egyptian Labour Law query and answer, write exactly 3 short follow-up questions (under 15 words each) in {language}, one per line, without numbering.
 
-        Args:
-            user_query: The user's question.
-            reranked_results: List of reranked document results.
-            reference_chunk: Text containing legal term definitions.
-
-        Returns:
-            Formatted prompt string for the LLM.
-        """
-        context_str = ""
-        for result in reranked_results:
-            article_id = result["article_id"]
-            context_str += f"[Article {article_id}]:\n{result['document']['text']}\n\n"
-        prompt = f"""
-            ### ROLE
-            You are an expert legal assistant specializing in Egyptian Labor Law. 
-            Your task is to answer the user's query strictly using the provided context.
-
-            ### REFERENCE DEFINITIONS (Global Context)
-            The following text contains the official definitions of legal terms used in this law. 
-            Consult this section to understand the precise meaning of words like "Worker", "Employer", "Wage", etc.
-            --------------------------------------------------
-            {reference_chunk}
-            --------------------------------------------------
-
-            ### RELEVANT ARTICLES (Specific Context)
-            The following text contains the specific legal articles retrieved for this query.
-            --------------------------------------------------
-            {context_str}
-            --------------------------------------------------
-
-            ### USER QUERY
-            {user_query}
-
-            ### INSTRUCTIONS
-            1. **Analyze**: First, look up any key terms in the "Reference Definitions" to ensure you interpret them correctly.
-            2. **Synthesize**: Answer the query using *only* the information found in the "Relevant Articles" section.
-            3. **Format**: Structure your response with clear sections and bullet points where appropriate for better readability.
-            4. **Cite**: At the end of every claim or statement, cite the article ID in brackets, e.g., [Article 12] or [Article 48] for english query.
-            5. **Language**: Always answer in the same language as the query. for both the body and the citations, for example, if the query is in Arabic, respond in Arabic and write the citations in arabic.
-            6. **Tone**: Professional, precise, and legal.
-            7. **Unknowns**: If the answer is not in the provided text, state: "The provided documents do not contain this information." in the same language as the query. Do not hallucinate. If the query is unrelated to Egyptian Labor Law, politely decline to answer.
-            8. **Out of Scope**: Do not provide legal advice or opinions beyond the scope of the Egyptian Labor Law. If asked for interpretations, refer only to the text.
-
-            ### ANSWER
-            """
-        return prompt
-
-    def call_llm(self, prompt):
-        """Generate an answer using the language model.
-
-        Args:
-            prompt: Formatted prompt containing context and query.
-
-        Returns:
-            Generated answer text from the LLM.
-
-        Raises:
-            Exception: If the LLM API call fails.
-        """
-        llm_data = {
-            "model": self.LLM_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.002,
-        }
-        response = self.make_request(llm_data, self.LLM_URL)
-        if response.status_code == 200:
-            logger.info("LLM API call successful.")
-            completion = response.json()["choices"][0]["message"]["content"]
-            return completion
-        else:
-            raise Exception(f"LLM API failed: {response.status_code} - {response.text}")
-
-    def generate_related_questions(self, original_query, answer):
-        """Generate related follow-up questions based on the query and answer.
-
-        Args:
-            original_query: The original user query.
-            answer: The generated answer to the query.
-
-        Returns:
-            List of 3 related questions in the same language as the original query.
-        """
-        # Detect language of the query
-        arabic_chars = sum(1 for c in original_query if "\u0600" <= c <= "\u06ff")
-        total_chars = sum(1 for c in original_query if c.isalpha())
-        is_arabic = total_chars > 0 and arabic_chars / total_chars > 0.5
-
-        language = "Arabic" if is_arabic else "English"
-
-        prompt = f"""Based on this Egyptian Labor Law query and answer, generate exactly 3 related follow-up questions that a user might want to ask next.
-
-Original Query: {original_query}
-Answer Summary: {answer[:400]}...
-
-Generate questions in {language} that:
-1. Explore related aspects of the same topic (e.g., exceptions, special cases)
-2. Ask about related rights or obligations mentioned but not fully covered
-3. Inquire about practical applications or procedures
-
-Requirements:
-- Generate EXACTLY 3 questions
-- Each question on a new line
-- Do NOT number the questions
-- Keep questions concise (under 15 words)
-- Make them specific to Egyptian Labor Law
-- Use {language} language only
+Query: {original_query}
+Answer summary: {answer[:400]}...
 
 Questions:"""
-
-        llm_data = {
-            "model": self.LLM_MODEL,
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.7,
-            "max_tokens": 200,
-        }
-
         try:
-            response = self.make_request(llm_data, self.LLM_URL)
-            if response.status_code == 200:
-                questions_text = response.json()["choices"][0]["message"]["content"]
-                # Parse questions - split by newlines and clean
-                questions = [
-                    q.strip().lstrip("0123456789.-) ")
-                    for q in questions_text.strip().split("\n")
-                    if q.strip()
-                ]
-                # Return only first 3, filter out empty ones
-                questions = [q for q in questions if len(q) > 10][:3]
-                logger.info(f"Generated {len(questions)} related questions")
-                return questions
-            else:
-                logger.warning(
-                    f"Related questions generation failed: {response.status_code}"
-                )
-                return []
-        except Exception as e:
-            logger.error(f"Error generating related questions: {e}")
+            text = self.call_llm(prompt, temperature=0.7, max_tokens=200)
+        except Exception as e:  # related questions are optional
+            logger.warning("Related questions failed: %s", e)
             return []
-
-    def run_query(self, query):
-        """Execute the complete RAG pipeline for a user query.
-
-        This method orchestrates the full workflow: embedding the query, searching
-        the index, reranking results, building the prompt, and generating an answer.
-
-        Args:
-            query: User's question about Egyptian Labor Law.
-
-        Returns:
-            Generated answer from the LLM or an error message if processing fails.
-        """
-        query_embedding = self.embed_query(query)
-        results = self.search_index(query_embedding)
-
-        if not results:
-            logger.error("No search results found. Cannot proceed with query.")
-            return ""
-
-        reranked_results = self.rerank_results(query, results)
-
-        if not reranked_results:
-            logger.error("No reranked results available. Cannot proceed with query.")
-            return ""
-
-        prompt = self.build_prompt(query, reranked_results, self.chunks[0]["content"])
-        answer = self.call_llm(prompt)
-        return answer
-
-
-if __name__ == "__main__":
-    rag_system = LaborRAG(
-        chunks_file="data/files/chunks.json", index_file="data/files/index.faiss"
-    )
-    user_query = "كم عدد أيام الإجازة السنوية للعامل؟"
-    results = rag_system.run_query(user_query)
-    print(results)
+        questions = [re.sub(r"^[\d.\-)\s]+", "", q).strip() for q in text.strip().split("\n")]
+        return [q for q in questions if len(q) > 10][:3]

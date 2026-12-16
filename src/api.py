@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
-from src.rag import LaborRAG
+from src.rag import IndexNotReady, LaborRAG
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s"
@@ -22,9 +22,7 @@ app.add_middleware(
 )
 
 # Initialize RAG system
-rag_system = LaborRAG(
-    chunks_file="data/files/chunks.json", index_file="data/files/index.faiss"
-)
+rag_system = LaborRAG(chunks_file="data/files/chunks.json", index_file="data/files/index.npz")
 
 
 @app.post("/ask")
@@ -58,6 +56,10 @@ async def ask_question(request: dict):
 
         return {"answer": answer, "related_questions": related_questions}
 
+    except HTTPException:
+        raise
+    except IndexNotReady as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         logger.error(f"Error processing query: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -66,7 +68,11 @@ async def ask_question(request: dict):
 @app.get("/health")
 async def health_check():
     """Health check endpoint"""
-    return {"status": "healthy", "message": "Egyptian Labor Law RAG API is running"}
+    return {
+        "status": "healthy",
+        "message": "Egyptian Labor Law RAG API is running",
+        "index_ready": rag_system.ready,
+    }
 
 
 if __name__ == "__main__":
