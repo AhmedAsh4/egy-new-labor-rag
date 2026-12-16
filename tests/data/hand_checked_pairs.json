@@ -1,26 +1,29 @@
 {
-  "_note": "Pairs checked by hand from published commentary. Confirm each against the official texts once Law 12/2003 is in the repo, then set confirmed_against_text to true.",
+  "_note": "Pairs checked by hand. The old-law side was confirmed against data/files/old_law/law-12-2003.txt (Manshurat, amended to Law 180/2008); the new-law side against data/files/chunks.json.",
   "pairs": [
     {
       "new": "156",
       "old": "12/2003:110",
       "subject": "Ending an open-ended contract with written notice",
-      "evidence": "Commentary titles old art. 110 'إنهاء عقد العمل غير محدد المدة'; new art. 156 covers the same subject.",
-      "confirmed_against_text": false
+      "evidence": "Both: an open-ended contract may be ended by either party with written notice. New 156 fixes the notice at three months.",
+      "confirmed_against_text": true,
+      "old_text_contains": "إذا كان عقد العمل غير محدد المدة، جاز لكل من طرفيه إنهاؤه بشرط أن يخطر الطرف الآخر كتابة"
     },
     {
       "new": "164",
       "old": "12/2003:118",
       "subject": "Compensation for ending the contract without the notice period",
-      "evidence": "Commentary titles old art. 118 'التعويض عن إنهاء العقد دون مراعاة مهلة الإخطار' and quotes wording matching new art. 164.",
-      "confirmed_against_text": false
+      "evidence": "Near-identical wording: pay in lieu of the notice period, counted as service.",
+      "confirmed_against_text": true,
+      "old_text_contains": "إذا أنهى صاحب العمل عقد العمل دون إخطار أو قبل انقضاء مهلة الإخطار"
     },
     {
       "new": "165",
       "old": "12/2003:122",
       "subject": "Compensation for unlawful dismissal (two months' wage per year minimum)",
-      "evidence": "Commentary says old art. 122 set at least two months' comprehensive wage per year of service, as new art. 165 does.",
-      "confirmed_against_text": false
+      "evidence": "Both: compensation for ending without a lawful reason, at least two months' wage per year of service. Old 122 covers either party and says \"comprehensive wage\"; new 165 is the employer only.",
+      "confirmed_against_text": true,
+      "old_text_contains": "ولا يجوز أن يقل التعويض الذي تقرره المحكمة العمالية عن أجر شهرين من الأجر الشامل عن كل سنة من سنوات الخدمة"
     }
   ]
 }

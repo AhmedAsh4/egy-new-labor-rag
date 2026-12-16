@@ -36,8 +36,8 @@ egy-new-labor-rag/
 │   ├── extract_text_from_pdf.py
 │   └── files/
 │       ├── chunks.json     # 311 articles (13 enactment + 298)
-│       ├── chunks_12_2003.json # Law 12/2003 articles (once its text is added)
-│       ├── old_law/        # where the Law 12/2003 text goes (see its README)
+│       ├── chunks_12_2003.json # Law 12/2003: 8 enactment + 257 articles
+│       ├── old_law/        # Law 12/2003 text (Manshurat, amended to 2008) and its source notes
 │       ├── index.npz       # Vector index (built by scripts/build_index.py)
 │       ├── article_map.json # Old/new mapping (built by scripts/map_articles.py)
 │       └── labor law.txt   # Source legal text
@@ -84,7 +84,7 @@ egy-new-labor-rag/
    # Split the law into articles (already committed in data/files/chunks.json)
    python -m scripts.build_chunks
 
-   # Optional: add Law 12/2003 (see data/files/old_law/README.md), then
+   # Law 12/2003 (already committed in data/files/chunks_12_2003.json)
    python -m scripts.build_chunks --old-text "data/files/old_law/law-12-2003.txt"
 
    # Embed every law present and write data/files/index.npz (needs CLOUDFLARE_* keys)

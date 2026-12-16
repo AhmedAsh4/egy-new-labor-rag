@@ -123,3 +123,14 @@ def test_diff_segments():
         {"kind": "same", "text": "يوما بأجر"},
     ]
     assert diff_segments("a b", "a b") == [{"kind": "same", "text": "a b"}]
+
+
+def test_old_enactment_articles_are_never_candidates():
+    iss = Article(
+        id="12/2003:issuance-1", law="12/2003", kind="issuance", number=1, label_ar="", label_en="",
+        content=NEW[0].content,  # identical text: would be the top hit if allowed
+    )
+    articles = {a.id: a for a in NEW + OLD + [iss]}
+    m = build_mapping(articles, index_for(NEW + OLD + [iss]), k=2, min_similarity=0.0)
+    assert all(c.id != iss.id for p in m.pairs for c in p.candidates)
+    assert iss.id not in m.removed_old

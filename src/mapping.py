@@ -149,8 +149,13 @@ def build_mapping(
     new_articles = [a for a in articles.values() if a.law == LAW_ID and a.kind == "article"]
     pairs: list[Pair] = []
     for a in sorted(new_articles, key=lambda x: x.number):
-        hits = index.search(index.vector(a.id), k, law=OLD_LAW_ID)
-        cands = [Candidate(h.id, articles[h.id].number, round(h.score, 4)) for h in hits if h.id in articles]
+        # Enactment articles of the old law are not counterparts: search a little wider, keep articles only.
+        hits = index.search(index.vector(a.id), k + 10, law=OLD_LAW_ID)
+        cands = [
+            Candidate(h.id, articles[h.id].number, round(h.score, 4))
+            for h in hits
+            if h.id in articles and articles[h.id].kind == "article"
+        ][:k]
         pair = Pair(
             new_id=a.id,
             new_number=a.number,
@@ -184,10 +189,8 @@ def build_mapping(
         pairs.append(pair)
 
     matched = {p.old_id for p in pairs if p.old_id}
-    removed = sorted(
-        (a.id for a in articles.values() if a.law == OLD_LAW_ID and a.id not in matched),
-        key=lambda i: int(i.split(":")[1]),
-    )
+    old_left = [a for a in articles.values() if a.law == OLD_LAW_ID and a.kind == "article" and a.id not in matched]
+    removed = [a.id for a in sorted(old_left, key=lambda a: a.number)]
     meta = {
         "embedding_model": index.model,
         "candidates_per_article": k,

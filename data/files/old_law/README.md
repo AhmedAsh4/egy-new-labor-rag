@@ -1,38 +1,38 @@
-# Law 12/2003 (old labour law): text not added yet
+# Law 12/2003 (old labour law)
 
-The parser, index and mapping are ready; the text is not. Two attempts so far:
+`law-12-2003.txt` is the text of Labour Law No. 12 of 2003 as last amended
+by Law No. 180 of 2008 (23 June 2008).
 
-1. **Official sources** (the Official Gazette, the Ministry of Labour, the Court
-   of Cassation and Eastlaws sites) were not reachable from the session that
-   built this pipeline.
-2. **`lexifina/egypt-law`** (approved as the source, December 2026),
-   file `قوانين/2003/12-قانون-العمل/نص.md` at commit `7a8403d6`. Its own notes
-   say it is a copy of Arabic Wikisource and "no article headings found".
-   Checked here, it can't be used as is:
-   - only 18 of the law's articles carry an article number (`; مادة 6:` …);
-     the rest are unnumbered paragraphs, and many articles span several
-     paragraphs (lists of items), so the numbering can't be rebuilt reliably;
-   - it is the text as issued in 2003, not the consolidated text with the
-     later amendments;
-   - ministerial decrees issued under the law are appended to the same file.
+- **Source:** Manshurat Qanuniya (منشورات قانونية), <https://manshurat.org/node/63713>.
+  Copied from the site by the repo owner and pasted in December 2026. The site
+  lists the law as repealed by Labour Law No. 14 of 2025.
+- **Not yet spot-checked against the Official Gazette** (الجريدة الرسمية,
+  issue 14 bis, 7 April 2003, and the amending laws). Do that before relying on
+  exact wording.
+- **Edits to the pasted copy:** only the site's navigation lines at the top
+  and its footer line were removed. The text itself is unchanged.
+- **Contents:** 8 enactment articles (المادة 1–8), then the law's articles
+  1–257, all numbered, with no gaps.
+- **Quirks the parser handles** (`parse_old_law` in `src/corpus.py`):
+  - articles 91 and 191 appear twice with identical text, and each is kept once;
+  - article 223's heading is written `المادة 223.`;
+  - a few articles end with a stray `.` line;
+  - section lines such as `الكتاب الثاني - علاقات العمل الفردية - الباب الأول - التشغيل`
+    are attached to the following articles as `sections`.
 
-   Numbering the paragraphs by guesswork would invent the law's structure, so
-   the file was not imported.
+## Ids
 
-## To add it
+- Articles: `12/2003:N`
+- Enactment articles: `12/2003:issuance-N`
 
-1. Put the full consolidated text (with the amendments; say which version) in
-   `law-12-2003.txt` here, with each article starting on its own line as
-   `مادة (١)` / `مادة ١ :` / `المادة 1 -`. Leave out decrees and commentary.
-2. Record the source below (URL or Gazette issue), the date you retrieved it,
-   and whether it has been spot-checked against the Official Gazette.
-3. Run `python -m scripts.build_chunks --old-text data/files/old_law/law-12-2003.txt`.
-   It writes `data/files/chunks_12_2003.json` and lists any missing article
-   numbers; `EXPECTED_OLD_LAW_ARTICLES` in `src/corpus.py` (257, an
-   assumption) should be set to the count the text actually has.
-4. Rebuild the index (`python -m scripts.build_index`, needs Cloudflare keys),
-   then the mapping (`python -m scripts.map_articles`, LLM check needs
-   `LLM_API_KEY`; `--no-llm` pairs by similarity only, threshold
-   `--min-similarity`, default 0.6).
+Law 14/2025 keeps its plain ids (`124`, `issuance-4`).
 
-Source: _(to fill in; needs a spot-check against the Official Gazette)_
+## Rebuilding
+
+```bash
+python -m scripts.build_chunks --old-text data/files/old_law/law-12-2003.txt  # -> data/files/chunks_12_2003.json
+python -m scripts.build_index      # both laws -> index.npz (needs CLOUDFLARE_* keys)
+python -m scripts.map_articles     # -> article_map.json (LLM check needs LLM_API_KEY; --no-llm: similarity only, 0.6 threshold)
+```
+
+The mapping only pairs law articles, never enactment articles.

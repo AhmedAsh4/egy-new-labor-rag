@@ -33,7 +33,8 @@ def main() -> None:
         old = parse_old_law(args.old_text.read_text(encoding="utf-8-sig"))
         missing = validate_old_law(old)
         save_chunks(old, args.old_out)
-        print(f"Law 12/2003: {len(old)} articles -> {args.old_out}")
+        n_iss = sum(a.kind == "issuance" for a in old)
+        print(f"Law 12/2003: {len(old)} chunks ({n_iss} enactment, {len(old) - n_iss} articles) -> {args.old_out}")
         if missing:
             print(f"Missing old-law articles ({len(missing)}): {missing}")
 
