@@ -1,0 +1,17 @@
+# Keep the build context small and keep secrets out of images.
+.git
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.venv
+frontend/node_modules
+frontend/dist
+docs
+# Built by the indexer and mapper jobs; the api reads them through the data/files mount.
+data/files/index.npz
+data/files/article_map.json
+data/files/labor law.pdf
+data/extract_text_from_pdf.py

@@ -116,8 +116,11 @@ egy-new-labor-rag/
 │       ├── article_map.json # Old/new mapping (built by scripts/map_articles.py)
 │       └── labor law.txt   # Source legal text
 ├── docker/
-│   ├── Dockerfile
-│   └── docker-compose.yml
+│   ├── api.Dockerfile      # Python image: api, tests, index/mapping jobs
+│   ├── web.Dockerfile      # React build + nginx
+│   ├── nginx.conf          # serves the UI, forwards /api to the api container
+│   └── README.md           # step-by-step Docker guide
+├── compose.yaml            # all services in one file
 ├── requirements.txt
 ├── .gitignore
 └── README.md
@@ -193,9 +196,10 @@ API available at `http://localhost:8000`
 
 #### Option 3: Docker
 ```bash
-cd docker
-docker-compose up --build
+cp .env.example .env        # add your keys
+docker compose up --build   # api on :8000, web on :8080
 ```
+See [docker/README.md](docker/README.md) for each service on its own.
 
 ## 🔧 API Usage
 
