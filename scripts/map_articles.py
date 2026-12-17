@@ -12,7 +12,10 @@ Requests are batched (--batch) and spaced out (--pace) to fit a free tier.
 Groq's free tier gives each model its own limits (gpt-oss-120b and gpt-oss-20b:
 10 requests and 8K tokens a minute, 100 requests and 200K tokens a day). A
 per-minute 429 is waited out; when the main model reaches a daily limit, the
-fallback model (--fallback-model) takes over. Each pair records the model
+fallback model (--fallback-model) takes over. Answers are requested as strict
+JSON (a schema listing the allowed candidate ids); a reply that still can't be
+used is retried alone once, then logged to <out>.llm_failures.jsonl.
+Each pair records the model
 that checked it. If both run out, the run writes the mapping with what it has
 and keeps every answer in a cache file next to it; run it again to finish.
 """
@@ -80,7 +83,20 @@ def main() -> None:
         cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
         print(f"  checked {key.split('|')[0]} ({len(cache)} answers saved)", flush=True)
 
-    mapping = build_mapping(rag.articles, rag.index, llm, k=args.k, min_similarity=args.min_similarity, cache=cache, on_reply=save, batch_size=args.batch)
+    failures_path = args.out.with_suffix(".llm_failures.jsonl")
+    failures_path.unlink(missing_ok=True)
+    failed: set[str] = set()
+
+    def log_failure(ids: list[str], text: str) -> None:
+        failed.update(ids)
+        with failures_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"articles": ids, "reply": text}, ensure_ascii=False) + "\n")
+        print(f"  no usable answer for {', '.join(ids)} (reply kept in {failures_path.name})", flush=True)
+
+    mapping = build_mapping(
+        rag.articles, rag.index, llm, k=args.k, min_similarity=args.min_similarity, cache=cache,
+        on_reply=save, batch_size=args.batch, structured=True, on_failure=log_failure,
+    )
     args.out.write_text(mapping.to_json() + "\n", encoding="utf-8")
     counts = {}
     for pair in mapping.pairs:
@@ -89,7 +105,10 @@ def main() -> None:
     if llm is not None:
         pending = mapping.meta["llm_pending"]
         done = mapping.meta["llm_checks"] - pending
-        print(f"LLM checks: {done} done, {pending} left.")
+        unanswered = mapping.meta["llm_unanswered"]
+        print(f"LLM checks: {done - unanswered} answered, {unanswered} without a usable answer, {pending} left.")
+        if unanswered:
+            print(f"Their replies are in {failures_path}. Running again asks only those.")
         if pending:
             print("Every model reached its daily limit. Run the same command again tomorrow to check the rest.")
 

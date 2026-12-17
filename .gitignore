@@ -3,3 +3,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# LLM answers and failed replies from scripts/map_articles.py
+data/files/*.llm_cache.json
+data/files/*.llm_failures.jsonl

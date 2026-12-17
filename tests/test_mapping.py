@@ -313,27 +313,101 @@ def test_paced_judge_stops_at_the_daily_limit():
 
 def test_batched_checks_use_fewer_requests_and_retry_only_bad_items():
     articles = {a.id: a for a in NEW + OLD}
-    saved = {}
+    saved, failures = {}, []
     batch = FakeJudge(
         [
             '{"results": [{"article": "10", "match": "12/2003:47", "relation": "amended"},'
             ' {"article": "11", "match": "12/2003:999", "relation": "same"}]}',
             '{"match": null, "relation": "new"}',  # a batch of one uses the single-article prompt
+            '{"match": "12/2003:118", "relation": "same"}',  # 11 asked again alone in the same run
         ]
     )
-    m = build_mapping(articles, index_for(NEW + OLD), llm=batch, k=2, check_band=JUDGE_ALL, batch_size=2, on_reply=saved.__setitem__, min_similarity=0.0)
-    assert len(batch.prompts) == 2
+    m = build_mapping(
+        articles, index_for(NEW + OLD), llm=batch, k=2, check_band=JUDGE_ALL, batch_size=2,
+        on_reply=saved.__setitem__, on_failure=lambda ids, text: failures.append(ids), min_similarity=0.0,
+    )
+    assert len(batch.prompts) == 3
     assert "new article id 10" in batch.prompts[0] and "new article id 11" in batch.prompts[0]
-    assert m.by_new("10").method == "embedding+llm" and m.by_new("12").relation == "new"
-    assert m.by_new("11").method == "embedding-only"  # its verdict named a non-candidate
-    assert len(saved) == 2
+    assert "Article 11" in batch.prompts[2] and "new article id" not in batch.prompts[2]
+    assert failures == [["11"]]
+    assert all(p.method == "embedding+llm" for p in m.pairs) and len(saved) == 3
 
-    retry = FakeJudge(['{"match": "12/2003:118", "relation": "same"}'])
-    m2 = build_mapping(articles, index_for(NEW + OLD), llm=retry, k=2, check_band=JUDGE_ALL, batch_size=2, cache=dict(saved))
-    assert len(retry.prompts) == 1 and "Article 11" in retry.prompts[0]
-    assert all(p.method == "embedding+llm" for p in m2.pairs)
+    again = FakeJudge([])
+    m2 = build_mapping(articles, index_for(NEW + OLD), llm=again, k=2, check_band=JUDGE_ALL, batch_size=2, cache=dict(saved))
+    assert again.prompts == [] and m2.by_new("11").relation == "same"
 
 
+def test_unusable_replies_are_counted_and_asked_again_next_run():
+    articles = {a.id: a for a in NEW + OLD}
+    saved, failures = {}, []
+    bad = FakeJudge(
+        ['{"results": [{"article": "10", "match": "12/2003:47", "relation": "amended"}, {"article": "11"']
+        + ["not json"] * 20
+    )
+    m = build_mapping(
+        articles, index_for(NEW + OLD), llm=bad, k=2, check_band=JUDGE_ALL, batch_size=2,
+        on_reply=saved.__setitem__, on_failure=lambda ids, text: failures.append(ids), min_similarity=0.0,
+    )
+    assert m.meta["llm_unanswered"] >= 1 and m.meta["llm_pending"] == 0
+    assert all(ids for ids in failures)
+    assert len(saved) == m.meta["llm_checks"] - m.meta["llm_unanswered"]
+
+    again = FakeJudge(['{"match": null, "relation": "new"}'] * 20)
+    m2 = build_mapping(
+        articles, index_for(NEW + OLD), llm=again, k=2, check_band=JUDGE_ALL, batch_size=1, cache=dict(saved), min_similarity=0.0,
+    )
+    assert len(again.prompts) == m.meta["llm_unanswered"] and m2.meta["llm_unanswered"] == 0
+
+
+def test_lenient_verdicts():
+    from src.mapping import Candidate
+
+    cands = [Candidate("12/2003:9", 9, 0.8), Candidate("12/2003:7", 7, 0.7)]
+    assert parse_judgement('{"match": "9", "relation": "Same"}', cands)["match"] == "12/2003:9"
+    assert parse_judgement('{"match": 7, "relation": "amended"}', cands)["match"] == "12/2003:7"
+    assert parse_judgement('{"match": "Article 9", "relation": "amended"}', cands)["match"] == "12/2003:9"
+    assert parse_judgement('{"match": "12", "relation": "amended"}', cands) is None
+    assert parse_judgement('{"match": null, "relation": "amended"}', cands) is None
+
+
+class SchemaJudge(FakeJudge):
+    def __init__(self, replies, refuse=False):
+        super().__init__(replies)
+        self.kwargs, self.refuse = [], refuse
+
+    def invoke(self, prompt, **kwargs):
+        self.kwargs.append(kwargs)
+        if self.refuse and "response_format" in kwargs:
+            raise ValueError("400 response_format json_schema not supported")
+        return super().invoke(prompt)
+
+
+def test_structured_requests_carry_a_strict_schema_of_ids():
+    articles = {a.id: a for a in NEW + OLD}
+    judge = SchemaJudge(['{"results": [{"article": "10", "match": "12/2003:47", "relation": "amended", "summary_ar": "", "summary_en": "", "confidence": 1},'
+                         ' {"article": "11", "match": "12/2003:118", "relation": "same", "summary_ar": "", "summary_en": "", "confidence": 1}]}',
+                         '{"match": null, "relation": "new", "summary_ar": "", "summary_en": "", "confidence": 1}'])
+    build_mapping(articles, index_for(NEW + OLD), llm=judge, k=2, check_band=JUDGE_ALL, batch_size=2, structured=True)
+    fmt = judge.kwargs[0]["response_format"]
+    assert fmt["type"] == "json_schema" and fmt["json_schema"]["strict"] is True
+    item = fmt["json_schema"]["schema"]["properties"]["results"]["items"]
+    assert item["properties"]["article"]["enum"] == ["10", "11"]
+    assert set(item["properties"]["match"]["enum"]) == {"12/2003:47", "12/2003:118", None}
+    assert item["additionalProperties"] is False and set(item["required"]) == set(item["properties"])
+    single = judge.kwargs[1]["response_format"]["json_schema"]["schema"]
+    assert "match" in single["properties"] and "results" not in single["properties"]
+
+
+def test_refused_schema_falls_back_to_plain_requests():
+    articles = {a.id: a for a in NEW + OLD}
+    failures = []
+    judge = SchemaJudge(['{"match": "12/2003:47", "relation": "amended"}', '{"match": "12/2003:118", "relation": "same"}',
+                         '{"match": null, "relation": "new"}'], refuse=True)
+    m = build_mapping(articles, index_for(NEW + OLD), llm=judge, k=2, check_band=JUDGE_ALL, structured=True,
+                      on_failure=lambda ids, text: failures.append(text))
+    assert all(p.method == "embedding+llm" for p in m.pairs)
+    assert len(failures) == 1 and "refused" in failures[0]
+    assert [bool(k) for k in judge.kwargs] == [True, False, False, False]
 def test_retry_after_reads_groq_wait_text():
     assert _retry_after(RateLimited("Please try again in 690ms.")) == 0.69
     assert _retry_after(RateLimited("Please try again in 7.5s.")) == 7.5

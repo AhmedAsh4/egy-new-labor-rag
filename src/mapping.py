@@ -149,7 +149,7 @@ class Mapping:
         return [p for p in self.pairs if p.old_id == old_id]
 
 
-def parse_judgement(text: str, candidate_ids: list[str]) -> dict[str, Any] | None:
+def parse_judgement(text: str, candidates: list[Any]) -> dict[str, Any] | None:
     """Pull the JSON object out of the model's reply; None if it is unusable."""
     m = re.search(r"\{.*\}", text, re.DOTALL)
     if not m:
@@ -158,7 +158,7 @@ def parse_judgement(text: str, candidate_ids: list[str]) -> dict[str, Any] | Non
         d = json.loads(m.group(0))
     except json.JSONDecodeError:
         return None
-    return _validate(d, candidate_ids) if isinstance(d, dict) else None
+    return _validate(d, candidates) if isinstance(d, dict) else None
 
 
 def parse_batch(text: str) -> dict[str, dict[str, Any]]:
@@ -176,17 +176,31 @@ def parse_batch(text: str) -> dict[str, dict[str, Any]]:
     return {str(i["article"]): i for i in items if isinstance(i, dict) and "article" in i}
 
 
-def _validate(d: dict[str, Any], candidate_ids: list[str]) -> dict[str, Any] | None:
+def _validate(d: dict[str, Any], candidates: list[Any]) -> dict[str, Any] | None:
+    """Check a verdict against the candidates (ids, or Candidate objects).
+
+    A match given by article number ("9", 9, "Article 9") is accepted when it
+    names exactly one candidate.
+    """
+    ids = [c.id if isinstance(c, Candidate) else c for c in candidates]
     match = d.get("match")
-    if match in ("null", ""):
+    if match in ("null", "", "None", "none"):
         match = None
-    relation = d.get("relation")
+    relation = str(d.get("relation", "")).strip().lower()
     if relation not in ("same", "amended", "new"):
         return None
     if relation == "new":
         match = None
-    elif match not in candidate_ids:
+    elif match is not None and str(match) not in ids:
+        digits = re.findall(r"\d+", str(match))
+        by_number = [i for i in ids if digits and i.rsplit(":", 1)[-1] == digits[-1]]
+        match = by_number[0] if len(by_number) == 1 else None
+        if match is None:
+            return None
+    elif match is None:
         return None
+    else:
+        match = str(match)
     try:
         confidence = float(d.get("confidence")) if d.get("confidence") is not None else None
     except (TypeError, ValueError):
@@ -194,9 +208,39 @@ def _validate(d: dict[str, Any], candidate_ids: list[str]) -> dict[str, Any] | N
     return {
         "match": match,
         "relation": relation,
-        "summary_ar": str(d.get("summary_ar", "")),
-        "summary_en": str(d.get("summary_en", "")),
+        "summary_ar": str(d.get("summary_ar") or ""),
+        "summary_en": str(d.get("summary_en") or ""),
         "confidence": confidence,
+    }
+
+
+def verdict_schema(pairs: list["Pair"]) -> dict[str, Any]:
+    """Strict JSON schema (OpenAI/Groq ``response_format``) for the verdicts on these pairs."""
+    cand_ids = sorted({c.id for p in pairs for c in p.candidates})
+    verdict = {
+        "match": {"type": ["string", "null"], "enum": [*cand_ids, None]},
+        "relation": {"type": "string", "enum": ["same", "amended", "new"]},
+        "summary_ar": {"type": "string"},
+        "summary_en": {"type": "string"},
+        "confidence": {"type": "number"},
+    }
+    if len(pairs) == 1:
+        props, name = verdict, "verdict"
+    else:
+        item = {
+            "type": "object",
+            "properties": {"article": {"type": "string", "enum": [p.new_id for p in pairs]}, **verdict},
+            "required": ["article", *verdict],
+            "additionalProperties": False,
+        }
+        props, name = {"results": {"type": "array", "items": item}}, "verdicts"
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": name,
+            "strict": True,
+            "schema": {"type": "object", "properties": props, "required": list(props), "additionalProperties": False},
+        },
     }
 
 
@@ -251,7 +295,7 @@ class PacedJudge:
         self.sleep, self.clock = sleep, clock
         self._last: float | None = None
 
-    def invoke(self, prompt: str) -> Any:
+    def invoke(self, prompt: str, **kwargs: Any) -> Any:
         for attempt in range(self.retries + 1):
             if self._last is not None:
                 wait = self.pace - (self.clock() - self._last)
@@ -259,7 +303,7 @@ class PacedJudge:
                     self.sleep(wait)
             self._last = self.clock()
             try:
-                return self.llm.invoke(prompt)
+                return self.llm.invoke(prompt, **kwargs)
             except Exception as e:  # noqa: BLE001 - provider errors differ by client
                 if not _is_rate_limit(e):
                     raise
@@ -305,10 +349,10 @@ class ModelChain:
         self.current = 0
         self.log = log
 
-    def invoke(self, prompt: str) -> Any:
+    def invoke(self, prompt: str, **kwargs: Any) -> Any:
         while self.current < len(self.judges):
             try:
-                return self.judges[self.current].invoke(prompt)
+                return self.judges[self.current].invoke(prompt, **kwargs)
             except QuotaExhausted as e:
                 name = self.names[self.current]
                 self.current += 1
@@ -327,6 +371,8 @@ def build_mapping(
     cache: dict[str, str] | None = None,
     on_reply: Any | None = None,
     batch_size: int = 1,
+    structured: bool = False,
+    on_failure: Any | None = None,
 ) -> Mapping:
     """Map every Law 14/2025 article (enactment articles excluded) to the old law.
 
@@ -334,7 +380,11 @@ def build_mapping(
     requests a day more than tokens). ``cache`` maps a key (new id and candidate
     ids) to an earlier verdict; cached verdicts are reused, and
     ``on_reply(key, text)`` is called for each new one so the caller can save
-    progress.
+    progress. Items a batch reply misses are asked again one at a time, and
+    ``on_failure(new_ids, reply_text)`` gets every unusable reply. With
+    ``structured`` the request carries a strict JSON schema
+    (``response_format``), so the model can only answer with valid JSON, known
+    article ids, candidate ids and relations.
     """
     cache = {} if cache is None else cache
     floor, confident = check_band
@@ -343,7 +393,7 @@ def build_mapping(
         key=lambda a: (is_penalty(a), a.number),  # penalties last: they use the other pairs
     )
     old_penalties = [a for a in articles.values() if a.law == OLD_LAW_ID and a.kind == "article" and is_penalty(a)]
-    state = {"stopped": False, "pending": 0, "checks": 0}
+    state = {"stopped": False, "pending": 0, "checks": 0, "unanswered": 0, "structured": structured}
 
     def candidates(a: Article, penalty: bool) -> list[Candidate]:
         # Enactment articles of the old law are not counterparts: search wider, keep articles only.
@@ -365,20 +415,20 @@ def build_mapping(
     def judge_all(jobs: list[tuple[Pair, str]]) -> set[str]:
         """Ask the LLM about each (pair, method); return the new ids it answered."""
         state["checks"] += len(jobs)
+        pending_before = state["pending"]
         verdicts: dict[str, dict[str, Any]] = {}
         todo = []
         for pair, _ in jobs:
             cached = cache.get(key_of(pair))
-            v = parse_judgement(cached, [c.id for c in pair.candidates]) if cached else None
+            v = parse_judgement(cached, pair.candidates) if cached else None
             if v:
                 verdicts[pair.new_id] = {**v, "model": _cached_model(cached)}
             else:
                 todo.append(pair)
-        for i in range(0, len(todo), max(1, batch_size)):
-            chunk = todo[i : i + max(1, batch_size)]
+        def ask(chunk: list[Pair]) -> None:
             if state["stopped"]:
                 state["pending"] += len(chunk)
-                continue
+                return
             if len(chunk) == 1:
                 a = articles[chunk[0].new_id]
                 prompt = JUDGE_PROMPT.format(
@@ -390,29 +440,54 @@ def build_mapping(
                 )
             else:
                 prompt = BATCH_PROMPT.format(items="\n\n".join(block(p) for p in chunk))
+            kwargs = {"response_format": verdict_schema(chunk)} if state["structured"] else {}
             try:
-                reply = llm.invoke(prompt)
+                reply = llm.invoke(prompt, **kwargs)
             except QuotaExhausted:
                 state["stopped"] = True
                 state["pending"] += len(chunk)
-                continue
+                return
+            except Exception as e:  # noqa: BLE001
+                if not state["structured"]:
+                    raise
+                # The endpoint refused the schema: go on without it for the rest of the run.
+                state["structured"] = False
+                if on_failure is not None:
+                    on_failure([p.new_id for p in chunk], f"structured output refused, continuing without it: {e}")
+                ask(chunk)
+                return
             text = getattr(reply, "content", str(reply))
+            if not isinstance(text, str):
+                text = json.dumps(text, ensure_ascii=False)
             model = (getattr(reply, "response_metadata", None) or {}).get("model_name")
             raw = {} if len(chunk) == 1 else parse_batch(text)
+            failed = []
             for pair in chunk:
-                ids = [c.id for c in pair.candidates]
                 if len(chunk) == 1:
-                    v = parse_judgement(text, ids)
+                    v = parse_judgement(text, pair.candidates)
                 else:
                     item = raw.get(pair.new_id)
-                    v = _validate(item, ids) if item else None
-                if v:  # keep only usable verdicts, so a bad one is asked again next run
+                    v = _validate(item, pair.candidates) if item else None
+                if v:  # keep only usable verdicts, so a bad one is asked again
                     v = {**v, "model": model}
                     verdicts[pair.new_id] = v
                     saved = json.dumps({"article": pair.new_id, **v}, ensure_ascii=False)
                     cache[key_of(pair)] = saved
                     if on_reply is not None:
                         on_reply(key_of(pair), saved)
+                else:
+                    failed.append(pair.new_id)
+            if failed and on_failure is not None:
+                on_failure(failed, text)
+
+        size = max(1, batch_size)
+        for i in range(0, len(todo), size):
+            ask(todo[i : i + size])
+        if size > 1:  # a batch reply that missed an item: ask about that item alone, once
+            for pair in [p for p in todo if p.new_id not in verdicts]:
+                if state["stopped"]:
+                    break
+                ask([pair])
         for pair, method in jobs:
             v = verdicts.get(pair.new_id)
             if v:
@@ -426,6 +501,7 @@ def build_mapping(
                 pair.confidence = v["confidence"]
                 pair.method = method
                 pair.llm_model = v.get("model")
+        state["unanswered"] += len(jobs) - len(verdicts) - (state["pending"] - pending_before)
         return set(verdicts)
 
     # Pass 1: the non-penalty articles.
@@ -488,6 +564,7 @@ def build_mapping(
         "check_band": list(check_band) if llm is not None else None,
         "llm_checks": state["checks"],
         "llm_pending": state["pending"],
+        "llm_unanswered": state["unanswered"],
     }
     return Mapping(pairs, removed, meta)
 
