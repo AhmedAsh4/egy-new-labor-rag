@@ -1,0 +1,10 @@
+# Exercise 0: decide what must NOT go into the build context.
+# Hint: Git history, your secrets, Python caches, node_modules, built files.
+# Check yourself: the answer key is .dockerignore on the docker-services branch.
+
+# TODO: the Git folder
+# TODO: .env (but keep .env.example)
+# TODO: Python caches (__pycache__, *.pyc, .pytest_cache, .venv)
+# TODO: frontend/node_modules and frontend/dist
+# TODO: data/files/index.npz and data/files/article_map.json (built later by jobs)
+# TODO: data/files/*.llm_cache.json (the mapper caches LLM answers there)

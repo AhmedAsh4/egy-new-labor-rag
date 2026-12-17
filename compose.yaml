@@ -1,0 +1,38 @@
+# Exercises 3 to 6: wire everything together.
+# Targets when you're done:
+#   docker compose up --build            -> api on localhost:8000, web on localhost:8080
+#   docker compose run --rm tests        -> offline Python tests
+#   docker compose run --rm web-test     -> front-end tests
+#   docker compose run --rm indexer      -> writes data/files/index.npz
+#   docker compose run --rm mapper       -> writes data/files/article_map.json
+
+services:
+  api:
+    # TODO: build from docker/api.Dockerfile, context ".", target "runtime"
+    # TODO: tag the image labor-rag/api:dev
+    # TODO: read secrets from .env, but don't fail when .env is missing
+    #       (hint: the long env_file form has a "required" key)
+    # TODO: bind-mount ./data/files to /app/data/files
+    # TODO: publish port 8000
+    # TODO: restart unless stopped
+
+  web:
+    # TODO: build from docker/web.Dockerfile, target "serve", build arg VITE_API_URL=/api
+    # TODO: publish host port 8080 to container port 80
+    # TODO: only start once api is HEALTHY (depends_on with a condition)
+
+  indexer:
+    # TODO: same image and settings as api (no ports), but command:
+    #       python -m scripts.build_index
+    # TODO: put it in a profile called "jobs" so "docker compose up" skips it
+    # Bonus: avoid copy-pasting the api settings with a YAML anchor (x-python: &python, then <<: *python)
+
+  mapper:
+    # TODO: like indexer, command: python -m scripts.map_articles
+
+  tests:
+    # TODO: build target "test" of docker/api.Dockerfile, profile "test"
+    # TODO: no network at all, to prove the tests are offline (network_mode)
+
+  web-test:
+    # TODO: build target "test" of docker/web.Dockerfile, profile "test", no network
