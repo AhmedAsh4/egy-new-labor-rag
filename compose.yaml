@@ -1,0 +1,73 @@
+# Egyptian labor-law assistant, split into containers.
+#
+#   docker compose up --build            -> api (localhost:8000) + web (localhost:8080)
+#   docker compose run --rm tests        -> offline Python tests
+#   docker compose run --rm web-test     -> front-end type check + tests
+#   docker compose run --rm indexer      -> build data/files/index.npz   (Cloudflare keys)
+#   docker compose run --rm mapper       -> build data/files/article_map.json (index + LLM key, or --no-llm)
+#
+# Secrets live in .env (copy .env.example). Nothing secret is baked into an image.
+
+x-python: &python
+  build:
+    context: .
+    dockerfile: docker/api.Dockerfile
+    target: runtime
+  image: labor-rag/api:dev
+  env_file:
+    - path: .env
+      required: false        # the api starts without keys; /health shows what is missing
+  volumes:
+    - ./data/files:/app/data/files   # index.npz and article_map.json land on your disk
+
+services:
+  api:
+    <<: *python
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: serve
+      args:
+        VITE_API_URL: /api
+    image: labor-rag/web:dev
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ---- one-shot jobs: only run when you ask for them ----------------------
+  indexer:
+    <<: *python
+    command: ["python", "-m", "scripts.build_index"]
+    profiles: ["jobs"]
+
+  mapper:
+    <<: *python
+    command: ["python", "-m", "scripts.map_articles"]
+    profiles: ["jobs"]
+
+  # ---- tests ---------------------------------------------------------------
+  tests:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: test
+    image: labor-rag/api:test
+    network_mode: none        # proves the tests really are offline
+    profiles: ["test"]
+
+  web-test:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: test
+    image: labor-rag/web:test
+    network_mode: none
+    profiles: ["test"]
