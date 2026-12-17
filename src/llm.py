@@ -29,6 +29,7 @@ class LLMSettings:
     temperature: float = 0.0
     timeout_s: float = 60.0
     max_retries: int = 1
+    reasoning_effort: str | None = None  # "low" / "medium" / "high" for reasoning models such as gpt-oss
 
     @classmethod
     def from_env(cls) -> "LLMSettings":
@@ -46,6 +47,7 @@ def make_chat_model(settings: LLMSettings | None = None):
         raise LLMNotConfigured("Set LLM_API_KEY (or GROQ_API_KEY) to enable answers.")
     from langchain_openai import ChatOpenAI  # imported lazily: heavy, and unused in offline tests
 
+    extra = {"reasoning_effort": settings.reasoning_effort} if settings.reasoning_effort else {}
     return ChatOpenAI(
         base_url=settings.base_url,
         model=settings.model,
@@ -53,4 +55,5 @@ def make_chat_model(settings: LLMSettings | None = None):
         temperature=settings.temperature,
         timeout=settings.timeout_s,
         max_retries=settings.max_retries,
+        **extra,
     )

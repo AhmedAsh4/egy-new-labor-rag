@@ -78,6 +78,23 @@ Which candidate does the new article replace? Answer with JSON only:
 - "new": no candidate covers this subject; use "match": null.
 """
 
+BATCH_PROMPT = """You compare Egyptian labour law articles. For each item below, a new
+article (Law 14/2025) is followed by candidate articles from the old law (Law 12/2003).
+Judge each item on its own: which candidate does the new article replace?
+
+{items}
+
+Answer with JSON only, one result per item:
+{{"results": [{{"article": "<new article id>", "match": "<candidate id or null>",
+  "relation": "same" | "amended" | "new",
+  "summary_ar": "<one sentence in Arabic on what changed>",
+  "summary_en": "<one sentence in English on what changed>",
+  "confidence": <0 to 1>}}]}}
+- "same": the old article says the same thing (renumbering or wording only).
+- "amended": same subject, but rules, figures or conditions changed.
+- "new": no candidate covers this subject; use "match": null.
+"""
+
 
 @dataclass
 class Candidate:
@@ -140,6 +157,25 @@ def parse_judgement(text: str, candidate_ids: list[str]) -> dict[str, Any] | Non
         d = json.loads(m.group(0))
     except json.JSONDecodeError:
         return None
+    return _validate(d, candidate_ids) if isinstance(d, dict) else None
+
+
+def parse_batch(text: str) -> dict[str, dict[str, Any]]:
+    """Verdicts of a batched reply, keyed by the new article id they answer (unvalidated)."""
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return {}
+    try:
+        d = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return {}
+    items = d.get("results") if isinstance(d, dict) else None
+    if not isinstance(items, list):
+        return {}
+    return {str(i["article"]): i for i in items if isinstance(i, dict) and "article" in i}
+
+
+def _validate(d: dict[str, Any], candidate_ids: list[str]) -> dict[str, Any] | None:
     match = d.get("match")
     if match in ("null", ""):
         match = None
@@ -256,12 +292,15 @@ def build_mapping(
     check_band: tuple[float, float] = CHECK_BAND,
     cache: dict[str, str] | None = None,
     on_reply: Any | None = None,
+    batch_size: int = 1,
 ) -> Mapping:
     """Map every Law 14/2025 article (enactment articles excluded) to the old law.
 
-    ``cache`` maps a key (new id and candidate ids) to an earlier raw LLM reply;
-    cached replies are reused, and ``on_reply(key, text)`` is called after each
-    new one so the caller can save progress.
+    ``batch_size`` new articles go to the LLM per request (free tiers limit
+    requests a day more than tokens). ``cache`` maps a key (new id and candidate
+    ids) to an earlier verdict; cached verdicts are reused, and
+    ``on_reply(key, text)`` is called for each new one so the caller can save
+    progress.
     """
     cache = {} if cache is None else cache
     floor, confident = check_band
@@ -270,6 +309,7 @@ def build_mapping(
         key=lambda a: (is_penalty(a), a.number),  # penalties last: they use the other pairs
     )
     old_penalties = [a for a in articles.values() if a.law == OLD_LAW_ID and a.kind == "article" and is_penalty(a)]
+    state = {"stopped": False, "pending": 0, "checks": 0}
 
     def candidates(a: Article, penalty: bool) -> list[Candidate]:
         # Enactment articles of the old law are not counterparts: search wider, keep articles only.
@@ -280,65 +320,85 @@ def build_mapping(
             if h.id in articles and articles[h.id].kind == "article" and is_penalty(articles[h.id]) == penalty
         ][:k]
 
-    pairs: list[Pair] = []
-    to_check: set[str] = set()
-    stopped = False
-    pending = 0
+    def key_of(pair: Pair) -> str:
+        return f"{pair.new_id}|" + ",".join(c.id for c in pair.candidates)
 
-    # Pass 1: candidates for the non-penalty articles.
-    for a in new_articles:
-        if is_penalty(a):
-            continue
-        cands = candidates(a, penalty=False)
-        pairs.append(_pair(a, cands))
+    def block(pair: Pair) -> str:
+        a = articles[pair.new_id]
+        cands = "\n\n".join(f"[{c.id}] {articles[c.id].label_en}:\n{articles[c.id].content}" for c in pair.candidates)
+        return f"### Item: new article id {a.id} ({a.label_en})\n{a.content}\n\nCandidates:\n{cands}"
+
+    def judge_all(jobs: list[tuple[Pair, str]]) -> set[str]:
+        """Ask the LLM about each (pair, method); return the new ids it answered."""
+        state["checks"] += len(jobs)
+        verdicts: dict[str, dict[str, Any]] = {}
+        todo = []
+        for pair, _ in jobs:
+            cached = cache.get(key_of(pair))
+            v = parse_judgement(cached, [c.id for c in pair.candidates]) if cached else None
+            if v:
+                verdicts[pair.new_id] = v
+            else:
+                todo.append(pair)
+        for i in range(0, len(todo), max(1, batch_size)):
+            chunk = todo[i : i + max(1, batch_size)]
+            if state["stopped"]:
+                state["pending"] += len(chunk)
+                continue
+            if len(chunk) == 1:
+                a = articles[chunk[0].new_id]
+                prompt = JUDGE_PROMPT.format(
+                    new_label=a.label_en,
+                    new_text=a.content,
+                    candidates="\n\n".join(
+                        f"[{c.id}] {articles[c.id].label_en}:\n{articles[c.id].content}" for c in chunk[0].candidates
+                    ),
+                )
+            else:
+                prompt = BATCH_PROMPT.format(items="\n\n".join(block(p) for p in chunk))
+            try:
+                reply = llm.invoke(prompt)
+            except QuotaExhausted:
+                state["stopped"] = True
+                state["pending"] += len(chunk)
+                continue
+            text = getattr(reply, "content", str(reply))
+            raw = {chunk[0].new_id: None} if len(chunk) == 1 else parse_batch(text)
+            for pair in chunk:
+                ids = [c.id for c in pair.candidates]
+                if len(chunk) == 1:
+                    v, saved = parse_judgement(text, ids), text
+                else:
+                    item = raw.get(pair.new_id)
+                    v = _validate(item, ids) if item else None
+                    saved = json.dumps(item, ensure_ascii=False) if v else ""
+                if v:  # keep only usable verdicts, so a bad one is asked again next run
+                    verdicts[pair.new_id] = v
+                    cache[key_of(pair)] = saved
+                    if on_reply is not None:
+                        on_reply(key_of(pair), saved)
+        for pair, method in jobs:
+            v = verdicts.get(pair.new_id)
+            if v:
+                chosen = next((c for c in pair.candidates if c.id == v["match"]), None)
+                pair.old_id = chosen.id if chosen else None
+                pair.old_number = chosen.number if chosen else None
+                pair.similarity = chosen.score if chosen else None
+                pair.relation = v["relation"]
+                pair.summary_ar = v["summary_ar"]
+                pair.summary_en = v["summary_en"]
+                pair.confidence = v["confidence"]
+                pair.method = method
+        return set(verdicts)
+
+    # Pass 1: the non-penalty articles.
+    pairs = [_pair(a, candidates(a, penalty=False)) for a in new_articles if not is_penalty(a)]
     # Confident pairs whose old article went to a better-scoring new article need a check.
     best: dict[str, float] = {}
     for p in pairs:
         if p.candidates:
             best[p.old_id] = max(best.get(p.old_id, 0.0), p.candidates[0].score)
-
-    def judge(a: Article, pair: Pair, method: str) -> bool:
-        nonlocal stopped, pending
-        if stopped:
-            pending += 1
-            return False
-        cands = pair.candidates
-        key = f"{a.id}|" + ",".join(c.id for c in cands)
-        text = cache.get(key)
-        if text is None:
-            prompt = JUDGE_PROMPT.format(
-                new_label=a.label_en,
-                new_text=a.content,
-                candidates="\n\n".join(f"[{c.id}] {articles[c.id].label_en}:\n{articles[c.id].content}" for c in cands),
-            )
-            try:
-                reply = llm.invoke(prompt)
-            except QuotaExhausted:
-                stopped = True
-                pending += 1
-                return False
-            text = getattr(reply, "content", str(reply))
-            verdict = parse_judgement(text, [c.id for c in cands])
-            if verdict:  # keep only usable replies, so a bad one is asked again next run
-                cache[key] = text
-                if on_reply is not None:
-                    on_reply(key, text)
-        else:
-            verdict = parse_judgement(text, [c.id for c in cands])
-        if not verdict:
-            return False
-        chosen = next((c for c in cands if c.id == verdict["match"]), None)
-        pair.old_id = chosen.id if chosen else None
-        pair.old_number = chosen.number if chosen else None
-        pair.similarity = chosen.score if chosen else None
-        pair.relation = verdict["relation"]
-        pair.summary_ar = verdict["summary_ar"]
-        pair.summary_en = verdict["summary_en"]
-        pair.confidence = verdict["confidence"]
-        pair.method = method
-        return True
-
-    by_id = {a.id: a for a in new_articles}
+    jobs = []
     for p in pairs:
         if not p.candidates:
             continue
@@ -346,34 +406,38 @@ def build_mapping(
         if llm is None:
             if top < min_similarity:
                 _unpair(p)
-            continue
-        needs_check = floor <= top < confident or (top >= confident and top < best[p.old_id])
-        if needs_check:
-            to_check.add(p.new_id)
-            if not judge(by_id[p.new_id], p, "embedding+llm") and top < min_similarity:
-                _unpair(p)  # unchecked (bad reply or quota) and weak: same rule as without an LLM
+        elif floor <= top < confident or (top >= confident and top < best[p.old_id]):
+            jobs.append((p, "embedding+llm"))
         elif top < floor:
             _unpair(p)
+    if jobs:
+        answered = judge_all(jobs)
+        for p, _ in jobs:
+            if p.new_id not in answered and p.candidates[0].score < min_similarity:
+                _unpair(p)  # unchecked (bad reply or quota) and weak: same rule as without an LLM
 
     # Pass 2: penalty articles, matched through the articles they punish.
     new_to_old = {p.new_number: p.old_number for p in pairs if p.old_number is not None}
+    jobs = []
     for a in new_articles:
         if not is_penalty(a):
             continue
         cands = _penalty_candidates(a, old_penalties, new_to_old, index, k)
-        method = "citations" if cands else "embedding-only"
-        cands = cands or candidates(a, penalty=True)
-        pair = _pair(a, cands)
-        pair.method = method if cands else pair.method
-        if cands:
+        by_citation = bool(cands)
+        pair = _pair(a, cands or candidates(a, penalty=True))
+        if by_citation:
+            pair.method = "citations"
+        if pair.candidates:
             if llm is not None:
-                to_check.add(a.id)
-                judged = judge(a, pair, "citations+llm" if method == "citations" else "embedding+llm")
-                if not judged and method != "citations":
-                    _unpair(pair)
-            elif method != "citations":
+                jobs.append((pair, "citations+llm" if by_citation else "embedding+llm"))
+            elif not by_citation:
                 _unpair(pair)  # embedding scores between penalty articles say little about what they punish
         pairs.append(pair)
+    if jobs:
+        answered = judge_all(jobs)
+        for p, method in jobs:
+            if p.new_id not in answered and method == "embedding+llm":
+                _unpair(p)
 
     pairs.sort(key=lambda p: p.new_number)
     matched = {p.old_id for p in pairs if p.old_id}
@@ -385,8 +449,8 @@ def build_mapping(
         "llm_checked": llm is not None,
         "min_similarity": min_similarity,
         "check_band": list(check_band) if llm is not None else None,
-        "llm_checks": len(to_check) if llm is not None else 0,
-        "llm_pending": pending,
+        "llm_checks": state["checks"],
+        "llm_pending": state["pending"],
     }
     return Mapping(pairs, removed, meta)
 

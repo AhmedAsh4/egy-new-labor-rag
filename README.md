@@ -91,7 +91,7 @@ egy-new-labor-rag/
    python -m scripts.build_index
 
    # Optional, needs both laws: map new articles to old ones (LLM check needs LLM_API_KEY)
-   python -m scripts.map_articles          # LLM checks ~130 unsure pairs; free tier: rerun daily until none are left
+   python -m scripts.map_articles          # LLM checks ~130 unsure pairs, 2 per request: fits Groq free tier in one run (~25 min)
    python -m scripts.map_articles --no-llm # similarity only, pairs below 0.78 left unpaired
    ```
    Until the index exists, `/ask` answers 503 and `/health` reports `"index_ready": false`.

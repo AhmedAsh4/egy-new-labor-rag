@@ -307,3 +307,26 @@ def test_paced_judge_stops_at_the_daily_limit():
     other = PacedJudge(Flaky([ValueError("boom")]), sleep=clock.sleep, clock=clock)
     with pytest.raises(ValueError):
         other.invoke("p")
+
+
+def test_batched_checks_use_fewer_requests_and_retry_only_bad_items():
+    articles = {a.id: a for a in NEW + OLD}
+    saved = {}
+    batch = FakeJudge(
+        [
+            '{"results": [{"article": "10", "match": "12/2003:47", "relation": "amended"},'
+            ' {"article": "11", "match": "12/2003:999", "relation": "same"}]}',
+            '{"match": null, "relation": "new"}',  # a batch of one uses the single-article prompt
+        ]
+    )
+    m = build_mapping(articles, index_for(NEW + OLD), llm=batch, k=2, check_band=JUDGE_ALL, batch_size=2, on_reply=saved.__setitem__, min_similarity=0.0)
+    assert len(batch.prompts) == 2
+    assert "new article id 10" in batch.prompts[0] and "new article id 11" in batch.prompts[0]
+    assert m.by_new("10").method == "embedding+llm" and m.by_new("12").relation == "new"
+    assert m.by_new("11").method == "embedding-only"  # its verdict named a non-candidate
+    assert len(saved) == 2
+
+    retry = FakeJudge(['{"match": "12/2003:118", "relation": "same"}'])
+    m2 = build_mapping(articles, index_for(NEW + OLD), llm=retry, k=2, check_band=JUDGE_ALL, batch_size=2, cache=dict(saved))
+    assert len(retry.prompts) == 1 and "Article 11" in retry.prompts[0]
+    assert all(p.method == "embedding+llm" for p in m2.pairs)
