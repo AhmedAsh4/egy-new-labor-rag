@@ -116,6 +116,7 @@ class Pair:
     summary_en: str = ""
     confidence: float | None = None
     method: str = "embedding-only"
+    llm_model: str | None = None  # model that gave the verdict, when the LLM checked the pair
     checked_by_hand: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -265,7 +266,7 @@ class PacedJudge:
                 wait = _retry_after(e)
                 if "per day" in str(e).lower() or (wait is not None and wait > self.max_wait) or attempt == self.retries:
                     raise QuotaExhausted(str(e)) from e
-                self.sleep(wait if wait is not None else 30.0)
+                self.sleep(wait + 1.0 if wait is not None else 30.0)  # small margin past the reset
         raise QuotaExhausted("rate limited")  # pragma: no cover
 
 
@@ -275,12 +276,45 @@ def _is_rate_limit(e: Exception) -> bool:
 
 
 def _retry_after(e: Exception) -> float | None:
+    """Seconds to wait: the retry-after header, else Groq's "try again in 1m2.5s" / "690ms"."""
     headers = getattr(getattr(e, "response", None), "headers", None) or {}
     try:
         value = headers.get("retry-after")
-        return float(value) if value is not None else None
+        if value is not None:
+            return float(value)
     except (TypeError, ValueError):
+        pass
+    m = re.search(r"try again in\s+(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)(ms|s))?", str(e))
+    if not m or not any(m.groups()):
         return None
+    hours, minutes, amount, unit = m.groups()
+    seconds = float(amount or 0) / (1000 if unit == "ms" else 1)
+    return int(hours or 0) * 3600 + int(minutes or 0) * 60 + seconds
+
+
+class ModelChain:
+    """Several chat models tried in order: when one reaches its limit, the next takes over.
+
+    Each entry is a ``PacedJudge`` (its own pace and limits). Raises
+    ``QuotaExhausted`` only when every model is out.
+    """
+
+    def __init__(self, judges: list[Any], names: list[str] | None = None, log=print):
+        self.judges = list(judges)
+        self.names = names or [str(i) for i in range(len(judges))]
+        self.current = 0
+        self.log = log
+
+    def invoke(self, prompt: str) -> Any:
+        while self.current < len(self.judges):
+            try:
+                return self.judges[self.current].invoke(prompt)
+            except QuotaExhausted as e:
+                name = self.names[self.current]
+                self.current += 1
+                if self.current < len(self.judges):
+                    self.log(f"{name} reached its limit ({str(e)[:120]}); switching to {self.names[self.current]}")
+        raise QuotaExhausted("every model reached its limit")
 
 
 def build_mapping(
@@ -337,7 +371,7 @@ def build_mapping(
             cached = cache.get(key_of(pair))
             v = parse_judgement(cached, [c.id for c in pair.candidates]) if cached else None
             if v:
-                verdicts[pair.new_id] = v
+                verdicts[pair.new_id] = {**v, "model": _cached_model(cached)}
             else:
                 todo.append(pair)
         for i in range(0, len(todo), max(1, batch_size)):
@@ -363,17 +397,19 @@ def build_mapping(
                 state["pending"] += len(chunk)
                 continue
             text = getattr(reply, "content", str(reply))
-            raw = {chunk[0].new_id: None} if len(chunk) == 1 else parse_batch(text)
+            model = (getattr(reply, "response_metadata", None) or {}).get("model_name")
+            raw = {} if len(chunk) == 1 else parse_batch(text)
             for pair in chunk:
                 ids = [c.id for c in pair.candidates]
                 if len(chunk) == 1:
-                    v, saved = parse_judgement(text, ids), text
+                    v = parse_judgement(text, ids)
                 else:
                     item = raw.get(pair.new_id)
                     v = _validate(item, ids) if item else None
-                    saved = json.dumps(item, ensure_ascii=False) if v else ""
                 if v:  # keep only usable verdicts, so a bad one is asked again next run
+                    v = {**v, "model": model}
                     verdicts[pair.new_id] = v
+                    saved = json.dumps({"article": pair.new_id, **v}, ensure_ascii=False)
                     cache[key_of(pair)] = saved
                     if on_reply is not None:
                         on_reply(key_of(pair), saved)
@@ -389,6 +425,7 @@ def build_mapping(
                 pair.summary_en = v["summary_en"]
                 pair.confidence = v["confidence"]
                 pair.method = method
+                pair.llm_model = v.get("model")
         return set(verdicts)
 
     # Pass 1: the non-penalty articles.
@@ -453,6 +490,14 @@ def build_mapping(
         "llm_pending": state["pending"],
     }
     return Mapping(pairs, removed, meta)
+
+
+def _cached_model(text: str) -> str | None:
+    try:
+        d = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return d.get("model") if isinstance(d, dict) else None
 
 
 def _pair(a: Article, cands: list[Candidate]) -> Pair:

@@ -8,12 +8,13 @@ similarity cutoff are left unpaired and the rest kept as "unverified".
     python -m scripts.map_articles            # bge-m3 similarity + LLM check
     python -m scripts.map_articles --no-llm   # similarity only
 
-Requests are batched (--batch) and spaced out (--pace) to fit a free tier in
-one run: Groq allows gpt-oss-120b 100 requests and 200K tokens a day, so about
-65 requests of 2 articles fit. If a daily limit is still reached, the run stops
-asking, writes the mapping with what it has, and keeps every answer in a cache
-file next to it. Run it again (the next day, or with --model set to another
-model with its own limit) to finish the rest.
+Requests are batched (--batch) and spaced out (--pace) to fit a free tier.
+Groq's free tier gives each model its own limits (gpt-oss-120b and gpt-oss-20b:
+10 requests and 8K tokens a minute, 100 requests and 200K tokens a day). A
+per-minute 429 is waited out; when the main model reaches a daily limit, the
+fallback model (--fallback-model) takes over. Each pair records the model
+that checked it. If both run out, the run writes the mapping with what it has
+and keeps every answer in a cache file next to it; run it again to finish.
 """
 
 import argparse
@@ -26,7 +27,7 @@ from dotenv import load_dotenv
 
 from src.corpus import OLD_LAW_ID
 from src.llm import LLMNotConfigured, LLMSettings, make_chat_model
-from src.mapping import K_CANDIDATES, MIN_SIMILARITY, PacedJudge, build_mapping
+from src.mapping import K_CANDIDATES, MIN_SIMILARITY, ModelChain, PacedJudge, build_mapping
 from src.rag import LaborRAG
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,9 +41,10 @@ def main() -> None:
     p.add_argument("--k", default=K_CANDIDATES, type=int, help="old-law candidates per article")
     p.add_argument("--no-llm", action="store_true")
     p.add_argument("--min-similarity", default=MIN_SIMILARITY, type=float, help="leave unchecked pairs below this cosine score unpaired")
-    p.add_argument("--pace", default=20.0, type=float, help="seconds between LLM calls (0 for paid tiers)")
+    p.add_argument("--pace", default=25.0, type=float, help="seconds between LLM calls (0 for paid tiers)")
     p.add_argument("--batch", default=2, type=int, help="articles checked per LLM request")
     p.add_argument("--model", help="override LLM_MODEL for this run")
+    p.add_argument("--fallback-model", default="openai/gpt-oss-20b", help="used when the main model reaches a limit ('' for none)")
     p.add_argument("--cache", type=Path, help="LLM answers kept between runs (default: <out>.llm_cache.json)")
     args = p.parse_args()
     cache_path = args.cache or args.out.with_suffix(".llm_cache.json")
@@ -55,12 +57,18 @@ def main() -> None:
     llm = None
     if not args.no_llm:
         try:
-            settings = LLMSettings.from_env()
-            settings = replace(settings, model=args.model or settings.model)
-            if "gpt-oss" in settings.model:
-                settings = replace(settings, reasoning_effort="low")  # fewer tokens; the task is a lookup
-            llm = PacedJudge(make_chat_model(settings), pace=args.pace)
-            print(f"Checking with {settings.model}")
+            base = LLMSettings.from_env()
+            names = [args.model or base.model]
+            if args.fallback_model and args.fallback_model not in names:
+                names.append(args.fallback_model)
+            judges = []
+            for name in names:
+                settings = replace(base, model=name)
+                if "gpt-oss" in name:
+                    settings = replace(settings, reasoning_effort="low")  # fewer tokens; the task is a lookup
+                judges.append(PacedJudge(make_chat_model(settings), pace=args.pace))
+            llm = ModelChain(judges, names)
+            print(f"Checking with {' then '.join(names)}")
         except LLMNotConfigured as e:
             sys.exit(f"{e} Or pass --no-llm.")
     cache = json.loads(cache_path.read_text(encoding="utf-8")) if llm and cache_path.exists() else {}
@@ -83,8 +91,7 @@ def main() -> None:
         done = mapping.meta["llm_checks"] - pending
         print(f"LLM checks: {done} done, {pending} left.")
         if pending:
-            print("A daily limit was reached. Run the same command again to check the rest:")
-            print("tomorrow, or now with --model openai/gpt-oss-20b (it has its own daily limit).")
+            print("Every model reached its daily limit. Run the same command again tomorrow to check the rest.")
 
 
 if __name__ == "__main__":

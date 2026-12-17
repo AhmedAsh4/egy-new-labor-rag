@@ -8,6 +8,7 @@ import pytest
 from src.mapping import (
     MIN_SIMILARITY,
     PENALTY_SECTION,
+    ModelChain,
     Mapping,
     PacedJudge,
     QuotaExhausted,
@@ -16,6 +17,7 @@ from src.mapping import (
     diff_segments,
     parse_judgement,
 )
+from src.mapping import _retry_after
 from src.vector_index import VectorIndex
 from tests.fakes import FakeEmbedder
 
@@ -293,7 +295,7 @@ def test_paced_judge_spaces_calls_and_waits_out_short_limits():
     judge = PacedJudge(Flaky([RateLimited("Rate limit reached on tokens per minute", "7")]), pace=20, sleep=clock.sleep, clock=clock)
     assert judge.invoke("p") == "ok"  # 429, waits 7 s, retries
     assert judge.invoke("p") == "ok"
-    assert clock.slept == [7.0, 13.0, 20.0]
+    assert clock.slept == [8.0, 12.0, 20.0]  # retry-after plus a 1 s margin, then the pace
 
 
 def test_paced_judge_stops_at_the_daily_limit():
@@ -330,3 +332,43 @@ def test_batched_checks_use_fewer_requests_and_retry_only_bad_items():
     m2 = build_mapping(articles, index_for(NEW + OLD), llm=retry, k=2, check_band=JUDGE_ALL, batch_size=2, cache=dict(saved))
     assert len(retry.prompts) == 1 and "Article 11" in retry.prompts[0]
     assert all(p.method == "embedding+llm" for p in m2.pairs)
+
+
+def test_retry_after_reads_groq_wait_text():
+    assert _retry_after(RateLimited("Please try again in 690ms.")) == 0.69
+    assert _retry_after(RateLimited("Please try again in 7.5s.")) == 7.5
+    assert _retry_after(RateLimited("Please try again in 1m2.5s.")) == 62.5
+    assert _retry_after(RateLimited("Please try again in 2h3m.")) == 7380
+    assert _retry_after(RateLimited("no hint")) is None
+    assert _retry_after(RateLimited("try again in 1s", "4")) == 4.0  # header wins
+
+
+def test_paced_judge_waits_out_a_per_minute_token_limit_from_the_message():
+    clock = Clock()
+    msg = "Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000. Please try again in 690ms."
+    judge = PacedJudge(Flaky([RateLimited(msg)]), pace=0, sleep=clock.sleep, clock=clock)
+    assert judge.invoke("p") == "ok"
+    assert clock.slept == [1.69]
+
+
+class Named:
+    def __init__(self, name, fail_after):
+        self.name, self.fail_after, self.calls = name, fail_after, 0
+
+    def invoke(self, prompt):
+        if self.calls >= self.fail_after:
+            raise QuotaExhausted("requests per day")
+        self.calls += 1
+        return type("R", (), {"content": '{"match": null, "relation": "new"}', "response_metadata": {"model_name": self.name}})()
+
+
+def test_model_chain_switches_to_the_second_model_and_records_who_checked():
+    big, small = Named("openai/gpt-oss-120b", 1), Named("openai/gpt-oss-20b", 5)
+    chain = ModelChain([big, small], ["120b", "20b"], log=lambda *_: None)
+    articles = {a.id: a for a in NEW + OLD}
+    m = build_mapping(articles, index_for(NEW + OLD), llm=chain, k=2, check_band=JUDGE_ALL)
+    models = [p.llm_model for p in sorted(m.pairs, key=lambda p: p.new_number)]
+    assert models == ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-20b"]
+    assert m.meta["llm_pending"] == 0
+    with pytest.raises(QuotaExhausted):
+        ModelChain([Named("a", 0)], log=lambda *_: None).invoke("p")
