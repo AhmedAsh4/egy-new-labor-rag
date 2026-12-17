@@ -91,7 +91,8 @@ egy-new-labor-rag/
    python -m scripts.build_index
 
    # Optional, needs both laws: map new articles to old ones (LLM check needs LLM_API_KEY)
-   python -m scripts.map_articles          # or --no-llm: similarity only, pairs below 0.6 left unpaired
+   python -m scripts.map_articles          # LLM checks ~130 unsure pairs; free tier: rerun daily until none are left
+   python -m scripts.map_articles --no-llm # similarity only, pairs below 0.78 left unpaired
    ```
    Until the index exists, `/ask` answers 503 and `/health` reports `"index_ready": false`.
    Without `LLM_API_KEY`, `/ask` answers 503 too.

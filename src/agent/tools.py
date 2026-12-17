@@ -142,7 +142,7 @@ def make_tools(rag: LaborRAG, mapping: Mapping | None = None) -> list[Structured
                 "new": {"id": new.id, "label_en": new.label_en, "text": new.content[:MAX_TEXT_CHARS]},
                 "old": {"id": old.id, "label_en": old.label_en, "text": old.content[:MAX_TEXT_CHARS]} if old else None,
                 "relation": pair.relation,  # same / amended / new / unverified / unpaired (no old article close enough)
-                "verified": pair.method == "embedding+llm",
+                "verified": pair.method.endswith("+llm"),
                 "checked_by_hand": pair.checked_by_hand,
                 "summary_en": pair.summary_en,
                 "summary_ar": pair.summary_ar,

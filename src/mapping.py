@@ -2,17 +2,30 @@
 
 Two stages:
 
-1. **Similarity.** For each new article, the closest old articles by bge-m3
+1. **Candidates.** For each new article, the closest old articles by bge-m3
    cosine similarity (from the shared vector index) become candidates.
+   Penalty articles (chapter "الباب الثانى: العقوبات") only pair with old
+   penalty articles, and their candidates come from the articles they punish:
+   a new penalty article that cites new articles 37 and 48 is matched to the
+   old penalty articles that cite the old counterparts of 37 and 48.
 2. **LLM check.** A chat model reads the new article and the candidates and
    says which one (if any) it replaces, and whether the text is the same,
    amended or new. Its choice must be one of the candidates.
 
-Without a chat model the mapping keeps the top candidate and marks the pair
-``unverified``, but only if its similarity reaches ``MIN_SIMILARITY``; below
-that the new article is left ``unpaired`` (old_id null, candidates kept for
-review). With a chat model the threshold is not applied: the model judges every
-candidate set. Every pair starts with ``checked_by_hand: false``.
+The LLM only checks the pairs that need it, so the free tier can finish:
+
+* similarity at or above ``CONFIDENT_SIMILARITY`` and no other new article
+  scoring higher on the same old article: kept as ``unverified``, no LLM call;
+* similarity in ``CHECK_BAND``, a confident score on an old article that a
+  better match already took, and every penalty article: checked by the LLM;
+* similarity below ``FLOOR_SIMILARITY``: ``unpaired`` (old_id null, candidates
+  kept for review).
+
+Without a chat model, pairs below ``MIN_SIMILARITY`` are ``unpaired`` and the
+rest ``unverified``. Every pair starts with ``checked_by_hand: false``.
+
+LLM replies can be cached (``cache``/``on_reply``) so a run that stops at a
+daily rate limit (``QuotaExhausted``) resumes where it left off.
 """
 
 from __future__ import annotations
@@ -20,21 +33,33 @@ from __future__ import annotations
 import difflib
 import json
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from src.corpus import LAW_ID, OLD_LAW_ID, Article
+from src.corpus import LAW_ID, OLD_LAW_ID, Article, to_int
 from src.vector_index import VectorIndex
 
 RELATIONS = ("same", "amended", "new", "unverified", "unpaired")
+# method: embedding-only, citations (penalty pair from cited articles),
+# embedding+llm or citations+llm (checked by the chat model).
 K_CANDIDATES = 3
-# Cosine similarity (bge-m3) needed to pair articles without an LLM check.
-# Provisional: bge-m3 scores between Arabic texts on the same legal subject
-# usually sit well above 0.6, while unrelated passages from the same domain
-# (both are labour law) tend to land around 0.4-0.55. 0.6 keeps the likely
-# pairs and leaves borderline ones for review. Re-tune it once real scores
-# exist: look at the score distribution of the hand-checked pairs.
-MIN_SIMILARITY = 0.6
+# Thresholds on bge-m3 cosine similarity, tuned on the first full run
+# (298 pairs, Dec 2026) by reading pairs against the law text:
+# >= 0.85 nearly always right; 0.78-0.85 right in every sample (7/7);
+# 0.70-0.78 right about half the time (3/7); < 0.70 wrong in every sample (6/6),
+# mostly articles that are new in Law 14/2025.
+MIN_SIMILARITY = 0.78  # without an LLM: pair at or above this, else unpaired
+CONFIDENT_SIMILARITY = 0.85  # with an LLM: keep without a check
+FLOOR_SIMILARITY = 0.70  # with an LLM: below this, unpaired without a check
+CHECK_BAND = (FLOOR_SIMILARITY, CONFIDENT_SIMILARITY)
+PENALTY_SECTION = "الباب الثانى: العقوبات"
+_DIGITS = "0-9٠-٩"
+
+
+class QuotaExhausted(RuntimeError):
+    """The chat model hit a limit that will not clear soon (e.g. requests per day)."""
+
 
 JUDGE_PROMPT = """You compare Egyptian labour law articles.
 New article (Law 14/2025, {new_label}):
@@ -138,56 +163,219 @@ def parse_judgement(text: str, candidate_ids: list[str]) -> dict[str, Any] | Non
     }
 
 
+def is_penalty(article: Article) -> bool:
+    return bool(article.sections) and article.sections[-1] == PENALTY_SECTION
+
+
+def cited_numbers(text: str) -> list[int]:
+    """Article numbers cited in parentheses, e.g. "(٢٧ ، ٨٢/البندين ١ و٢)" -> [27, 82]."""
+    out: list[int] = []
+    for group in re.findall(r"\(([^()]*)\)", text):
+        for part in re.split(r"[،,]", group):
+            m = re.match(rf"\s*([{_DIGITS}]+)", part)
+            if m:
+                n = to_int(m.group(1))
+                if n not in out:
+                    out.append(n)
+    return out
+
+
+def _cosine(index: VectorIndex, a: str, b: str) -> float:
+    return round(float(index.vector(a) @ index.vector(b)), 4)
+
+
+def _penalty_candidates(
+    a: Article, old_penalties: list[Article], new_to_old: dict[int, int], index: VectorIndex, k: int
+) -> list[Candidate]:
+    """Old penalty articles ranked by how many of the articles they punish match the ones `a` punishes."""
+    wanted = {new_to_old[n] for n in cited_numbers(a.content) if n in new_to_old}
+    if not wanted:
+        return []
+    ranked = []
+    for o in old_penalties:
+        overlap = len(wanted & set(cited_numbers(o.content)))
+        if overlap:
+            ranked.append((overlap, _cosine(index, a.id, o.id), o))
+    ranked.sort(key=lambda t: (-t[0], -t[1]))
+    return [Candidate(o.id, o.number, score) for _, score, o in ranked[:k]]
+
+
+class PacedJudge:
+    """Wrap a chat model: space calls out and stop cleanly at a daily limit.
+
+    Waits ``pace`` seconds between calls (Groq's free tier allows a few
+    thousand tokens a minute). A short rate limit (429 with a small
+    retry-after) is waited out; a daily one, or a wait longer than
+    ``max_wait``, raises ``QuotaExhausted``.
+    """
+
+    def __init__(self, llm: Any, pace: float = 20.0, max_wait: float = 120.0, retries: int = 3, sleep=time.sleep, clock=time.monotonic):
+        self.llm, self.pace, self.max_wait, self.retries = llm, pace, max_wait, retries
+        self.sleep, self.clock = sleep, clock
+        self._last: float | None = None
+
+    def invoke(self, prompt: str) -> Any:
+        for attempt in range(self.retries + 1):
+            if self._last is not None:
+                wait = self.pace - (self.clock() - self._last)
+                if wait > 0:
+                    self.sleep(wait)
+            self._last = self.clock()
+            try:
+                return self.llm.invoke(prompt)
+            except Exception as e:  # noqa: BLE001 - provider errors differ by client
+                if not _is_rate_limit(e):
+                    raise
+                wait = _retry_after(e)
+                if "per day" in str(e).lower() or (wait is not None and wait > self.max_wait) or attempt == self.retries:
+                    raise QuotaExhausted(str(e)) from e
+                self.sleep(wait if wait is not None else 30.0)
+        raise QuotaExhausted("rate limited")  # pragma: no cover
+
+
+def _is_rate_limit(e: Exception) -> bool:
+    status = getattr(e, "status_code", None) or getattr(getattr(e, "response", None), "status_code", None)
+    return status == 429 or type(e).__name__ == "RateLimitError" or "rate limit" in str(e).lower()
+
+
+def _retry_after(e: Exception) -> float | None:
+    headers = getattr(getattr(e, "response", None), "headers", None) or {}
+    try:
+        value = headers.get("retry-after")
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def build_mapping(
     articles: dict[str, Article],
     index: VectorIndex,
     llm: Any | None = None,
     k: int = K_CANDIDATES,
     min_similarity: float = MIN_SIMILARITY,
+    check_band: tuple[float, float] = CHECK_BAND,
+    cache: dict[str, str] | None = None,
+    on_reply: Any | None = None,
 ) -> Mapping:
-    """Map every Law 14/2025 article (enactment articles excluded) to the old law."""
-    new_articles = [a for a in articles.values() if a.law == LAW_ID and a.kind == "article"]
-    pairs: list[Pair] = []
-    for a in sorted(new_articles, key=lambda x: x.number):
-        # Enactment articles of the old law are not counterparts: search a little wider, keep articles only.
-        hits = index.search(index.vector(a.id), k + 10, law=OLD_LAW_ID)
-        cands = [
+    """Map every Law 14/2025 article (enactment articles excluded) to the old law.
+
+    ``cache`` maps a key (new id and candidate ids) to an earlier raw LLM reply;
+    cached replies are reused, and ``on_reply(key, text)`` is called after each
+    new one so the caller can save progress.
+    """
+    cache = {} if cache is None else cache
+    floor, confident = check_band
+    new_articles = sorted(
+        (a for a in articles.values() if a.law == LAW_ID and a.kind == "article"),
+        key=lambda a: (is_penalty(a), a.number),  # penalties last: they use the other pairs
+    )
+    old_penalties = [a for a in articles.values() if a.law == OLD_LAW_ID and a.kind == "article" and is_penalty(a)]
+
+    def candidates(a: Article, penalty: bool) -> list[Candidate]:
+        # Enactment articles of the old law are not counterparts: search wider, keep articles only.
+        hits = index.search(index.vector(a.id), k + 40, law=OLD_LAW_ID)
+        return [
             Candidate(h.id, articles[h.id].number, round(h.score, 4))
             for h in hits
-            if h.id in articles and articles[h.id].kind == "article"
+            if h.id in articles and articles[h.id].kind == "article" and is_penalty(articles[h.id]) == penalty
         ][:k]
-        pair = Pair(
-            new_id=a.id,
-            new_number=a.number,
-            old_id=cands[0].id if cands else None,
-            old_number=cands[0].number if cands else None,
-            relation="unverified" if cands else "new",
-            similarity=cands[0].score if cands else None,
-            candidates=cands,
-        )
-        if llm is not None and cands:
+
+    pairs: list[Pair] = []
+    to_check: set[str] = set()
+    stopped = False
+    pending = 0
+
+    # Pass 1: candidates for the non-penalty articles.
+    for a in new_articles:
+        if is_penalty(a):
+            continue
+        cands = candidates(a, penalty=False)
+        pairs.append(_pair(a, cands))
+    # Confident pairs whose old article went to a better-scoring new article need a check.
+    best: dict[str, float] = {}
+    for p in pairs:
+        if p.candidates:
+            best[p.old_id] = max(best.get(p.old_id, 0.0), p.candidates[0].score)
+
+    def judge(a: Article, pair: Pair, method: str) -> bool:
+        nonlocal stopped, pending
+        if stopped:
+            pending += 1
+            return False
+        cands = pair.candidates
+        key = f"{a.id}|" + ",".join(c.id for c in cands)
+        text = cache.get(key)
+        if text is None:
             prompt = JUDGE_PROMPT.format(
                 new_label=a.label_en,
                 new_text=a.content,
                 candidates="\n\n".join(f"[{c.id}] {articles[c.id].label_en}:\n{articles[c.id].content}" for c in cands),
             )
-            reply = llm.invoke(prompt)
-            verdict = parse_judgement(getattr(reply, "content", str(reply)), [c.id for c in cands])
-            if verdict:
-                chosen = next((c for c in cands if c.id == verdict["match"]), None)
-                pair.old_id = chosen.id if chosen else None
-                pair.old_number = chosen.number if chosen else None
-                pair.similarity = chosen.score if chosen else None
-                pair.relation = verdict["relation"]
-                pair.summary_ar = verdict["summary_ar"]
-                pair.summary_en = verdict["summary_en"]
-                pair.confidence = verdict["confidence"]
-                pair.method = "embedding+llm"
-        if llm is None and cands and cands[0].score < min_similarity:
-            pair.old_id = pair.old_number = pair.similarity = None
-            pair.relation = "unpaired"
+            try:
+                reply = llm.invoke(prompt)
+            except QuotaExhausted:
+                stopped = True
+                pending += 1
+                return False
+            text = getattr(reply, "content", str(reply))
+            verdict = parse_judgement(text, [c.id for c in cands])
+            if verdict:  # keep only usable replies, so a bad one is asked again next run
+                cache[key] = text
+                if on_reply is not None:
+                    on_reply(key, text)
+        else:
+            verdict = parse_judgement(text, [c.id for c in cands])
+        if not verdict:
+            return False
+        chosen = next((c for c in cands if c.id == verdict["match"]), None)
+        pair.old_id = chosen.id if chosen else None
+        pair.old_number = chosen.number if chosen else None
+        pair.similarity = chosen.score if chosen else None
+        pair.relation = verdict["relation"]
+        pair.summary_ar = verdict["summary_ar"]
+        pair.summary_en = verdict["summary_en"]
+        pair.confidence = verdict["confidence"]
+        pair.method = method
+        return True
+
+    by_id = {a.id: a for a in new_articles}
+    for p in pairs:
+        if not p.candidates:
+            continue
+        top = p.candidates[0].score
+        if llm is None:
+            if top < min_similarity:
+                _unpair(p)
+            continue
+        needs_check = floor <= top < confident or (top >= confident and top < best[p.old_id])
+        if needs_check:
+            to_check.add(p.new_id)
+            if not judge(by_id[p.new_id], p, "embedding+llm") and top < min_similarity:
+                _unpair(p)  # unchecked (bad reply or quota) and weak: same rule as without an LLM
+        elif top < floor:
+            _unpair(p)
+
+    # Pass 2: penalty articles, matched through the articles they punish.
+    new_to_old = {p.new_number: p.old_number for p in pairs if p.old_number is not None}
+    for a in new_articles:
+        if not is_penalty(a):
+            continue
+        cands = _penalty_candidates(a, old_penalties, new_to_old, index, k)
+        method = "citations" if cands else "embedding-only"
+        cands = cands or candidates(a, penalty=True)
+        pair = _pair(a, cands)
+        pair.method = method if cands else pair.method
+        if cands:
+            if llm is not None:
+                to_check.add(a.id)
+                judged = judge(a, pair, "citations+llm" if method == "citations" else "embedding+llm")
+                if not judged and method != "citations":
+                    _unpair(pair)
+            elif method != "citations":
+                _unpair(pair)  # embedding scores between penalty articles say little about what they punish
         pairs.append(pair)
 
+    pairs.sort(key=lambda p: p.new_number)
     matched = {p.old_id for p in pairs if p.old_id}
     old_left = [a for a in articles.values() if a.law == OLD_LAW_ID and a.kind == "article" and a.id not in matched]
     removed = [a.id for a in sorted(old_left, key=lambda a: a.number)]
@@ -195,9 +383,29 @@ def build_mapping(
         "embedding_model": index.model,
         "candidates_per_article": k,
         "llm_checked": llm is not None,
-        "min_similarity": None if llm is not None else min_similarity,
+        "min_similarity": min_similarity,
+        "check_band": list(check_band) if llm is not None else None,
+        "llm_checks": len(to_check) if llm is not None else 0,
+        "llm_pending": pending,
     }
     return Mapping(pairs, removed, meta)
+
+
+def _pair(a: Article, cands: list[Candidate]) -> Pair:
+    return Pair(
+        new_id=a.id,
+        new_number=a.number,
+        old_id=cands[0].id if cands else None,
+        old_number=cands[0].number if cands else None,
+        relation="unverified" if cands else "new",
+        similarity=cands[0].score if cands else None,
+        candidates=cands,
+    )
+
+
+def _unpair(p: Pair) -> None:
+    p.old_id = p.old_number = p.similarity = None
+    p.relation = "unpaired"
 
 
 def diff_segments(old_text: str, new_text: str) -> list[dict[str, str]]:

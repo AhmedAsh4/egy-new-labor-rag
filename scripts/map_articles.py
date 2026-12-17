@@ -1,14 +1,21 @@
 """Build the Law 14/2025 → Law 12/2003 article mapping (data/files/article_map.json).
 
 Needs both laws' chunks and the shared index (scripts/build_chunks.py,
-scripts/build_index.py). With an LLM key the pairs are checked by the model;
-with --no-llm they are kept as similarity-only "unverified" pairs.
+scripts/build_index.py). With an LLM key the model checks only the unsure pairs
+(about 130 calls); with --no-llm, pairs below the similarity cutoff are left
+unpaired and the rest kept as "unverified".
 
     python -m scripts.map_articles            # bge-m3 similarity + LLM check
     python -m scripts.map_articles --no-llm   # similarity only
+
+Calls are spaced out (--pace) for free tiers such as Groq's (100 requests a
+day for gpt-oss-120b). When the daily limit is reached the run stops asking,
+writes the mapping with what it has, and keeps every answer in a cache file
+next to it. Run the same command the next day to finish the rest.
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -16,7 +23,7 @@ from dotenv import load_dotenv
 
 from src.corpus import OLD_LAW_ID
 from src.llm import LLMNotConfigured, make_chat_model
-from src.mapping import K_CANDIDATES, MIN_SIMILARITY, build_mapping
+from src.mapping import K_CANDIDATES, MIN_SIMILARITY, PacedJudge, build_mapping
 from src.rag import LaborRAG
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,8 +36,11 @@ def main() -> None:
     p.add_argument("--out", default=OUT, type=Path)
     p.add_argument("--k", default=K_CANDIDATES, type=int, help="old-law candidates per article")
     p.add_argument("--no-llm", action="store_true")
-    p.add_argument("--min-similarity", default=MIN_SIMILARITY, type=float, help="without an LLM, leave pairs below this cosine score unpaired")
+    p.add_argument("--min-similarity", default=MIN_SIMILARITY, type=float, help="leave unchecked pairs below this cosine score unpaired")
+    p.add_argument("--pace", default=20.0, type=float, help="seconds between LLM calls (0 for paid tiers)")
+    p.add_argument("--cache", type=Path, help="LLM answers kept between runs (default: <out>.llm_cache.json)")
     args = p.parse_args()
+    cache_path = args.cache or args.out.with_suffix(".llm_cache.json")
 
     rag = LaborRAG()
     if OLD_LAW_ID not in rag.laws:
@@ -40,15 +50,30 @@ def main() -> None:
     llm = None
     if not args.no_llm:
         try:
-            llm = make_chat_model()
+            llm = PacedJudge(make_chat_model(), pace=args.pace)
         except LLMNotConfigured as e:
             sys.exit(f"{e} Or pass --no-llm.")
-    mapping = build_mapping(rag.articles, rag.index, llm, k=args.k, min_similarity=args.min_similarity)
+    cache = json.loads(cache_path.read_text(encoding="utf-8")) if llm and cache_path.exists() else {}
+    if cache:
+        print(f"Reusing {len(cache)} LLM answers from {cache_path}")
+
+    def save(key: str, text: str) -> None:
+        cache[key] = text
+        cache_path.write_text(json.dumps(cache, ensure_ascii=False, indent=1), encoding="utf-8")
+        print(f"  checked {key.split('|')[0]} ({len(cache)} answers saved)", flush=True)
+
+    mapping = build_mapping(rag.articles, rag.index, llm, k=args.k, min_similarity=args.min_similarity, cache=cache, on_reply=save)
     args.out.write_text(mapping.to_json() + "\n", encoding="utf-8")
     counts = {}
     for pair in mapping.pairs:
         counts[pair.relation] = counts.get(pair.relation, 0) + 1
     print(f"Wrote {len(mapping.pairs)} pairs {counts}, {len(mapping.removed_old)} old articles unmatched -> {args.out}")
+    if llm is not None:
+        pending = mapping.meta["llm_pending"]
+        done = mapping.meta["llm_checks"] - pending
+        print(f"LLM checks: {done} done, {pending} left.")
+        if pending:
+            print("The daily limit was reached. Run the same command again tomorrow to check the rest.")
 
 
 if __name__ == "__main__":
