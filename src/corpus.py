@@ -21,6 +21,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 LAW_ID = "14/2025"
+OLD_LAW_ID = "12/2003"
+OLD_LAW_TITLE_AR = "قانون العمل الصادر بالقانون رقم ١٢ لسنة ٢٠٠٣"
 LAW_TITLE_AR = "قانون العمل الصادر بالقانون رقم ١٤ لسنة ٢٠٢٥"
 LAW_TITLE_EN = "Labour Law issued by Law No. 14 of 2025"
 SOURCE_AR = "الجريدة الرسمية – العدد ١٨ (تابع) فى ٣ مايو سنة ٢٠٢٥"
@@ -255,3 +257,129 @@ def save_chunks(articles: list[Article], path: str | Path) -> None:
 def load_chunks(path: str | Path) -> list[Article]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     return [Article(**d) for d in data]
+
+
+# --- Law 12/2003 (the old law) -------------------------------------------------
+#
+# Source: Manshurat Qanuniya (manshurat.org/node/63713), the text as last amended
+# by Law 180/2008; see data/files/old_law/README.md. Layout:
+#
+#   enactment articles  "المادة 1" .. "المادة 8"
+#   the law             "المادة 1" .. "المادة 257" (numbering restarts)
+#   section lines       "الكتاب الثاني - علاقات العمل الفردية - الباب الأول - التشغيل"
+#   signature           "حسني مبارك" / "رئيس الجمهورية" after the last article
+#
+# Headings are whole lines; forms like "مادة (١)" and "مادة ٤ :" are accepted too.
+
+EXPECTED_OLD_LAW_ARTICLES = 257  # confirmed: the Manshurat text has 1..257 with no gaps
+EXPECTED_OLD_ISSUANCE_ARTICLES = 8
+_OLD_HEADING = re.compile(r"^[ \t]*(?:ال)?مادة[ \t]*\(?[ \t]*([٠-٩0-9]+)[ \t]*\)?[ \t]*[.:\-–]?[ \t]*$", re.MULTILINE)
+_OLD_SECTION = re.compile(r"^\s*(الكتاب|الباب|الفصل)\s+\S+")
+_PUNCT_ONLY = re.compile(r"^\s*[.،,:؛\-–]+\s*$")  # stray "." lines in the source
+_OLD_SIGNATURE = re.compile(r"\n\s*حسني مبارك\s*\n")
+
+
+def old_article_id(number: int) -> str:
+    """Ids of old-law articles: '12/2003:47'. Law 14/2025 keeps its plain ids ('124')."""
+    return f"{OLD_LAW_ID}:{number}"
+
+
+def old_issuance_id(number: int) -> str:
+    return f"{OLD_LAW_ID}:issuance-{number}"
+
+
+def _old_section_headings(line: str) -> list[tuple[str, str]]:
+    """'الكتاب الثاني - علاقات العمل - الباب الأول - التشغيل' → [(الكتاب, ...), (الباب, ...)]."""
+    parts = [p.strip() for p in line.split(" - ")]
+    out: list[tuple[str, str]] = []
+    i = 0
+    while i < len(parts):
+        m = _OLD_SECTION.match(parts[i])
+        if not m:
+            i += 1
+            continue
+        title = parts[i + 1] if i + 1 < len(parts) and parts[i + 1] and not _OLD_SECTION.match(parts[i + 1]) else ""
+        out.append((m.group(1), f"{parts[i]}: {title}" if title else parts[i]))
+        i += 2 if title else 1
+    return out
+
+
+def _split_old_body(body: str) -> tuple[str, list[tuple[str, str]]]:
+    """Separate section lines (they apply to the articles that follow) from the article text."""
+    kept: list[str] = []
+    headings: list[tuple[str, str]] = []
+    for line in body.split("\n"):
+        if _OLD_SECTION.match(line):
+            headings.extend(_old_section_headings(line))
+        elif line.strip() and not _PUNCT_ONLY.match(line):
+            kept.append(line.strip())
+    return "\n".join(kept), headings
+
+
+def parse_old_law(raw_text: str) -> list[Article]:
+    """Split Law 12/2003 into enactment articles and the law's articles.
+
+    Articles before the numbering restarts at 1 are enactment articles. An
+    article repeated with identical text (91 and 191 in the Manshurat copy) is
+    kept once; a repeat with different text is kept, and validate_old_law
+    rejects it.
+    """
+    text = normalize(raw_text)
+    sig = _OLD_SIGNATURE.search(text)
+    if sig:
+        text = text[: sig.start()]
+    heads = list(_OLD_HEADING.finditer(text))
+    numbers = [to_int(m.group(1)) for m in heads]
+    restart = next((i for i in range(1, len(numbers)) if numbers[i] < numbers[i - 1]), 0)
+    if restart and numbers[restart] != 1:
+        restart = 0  # a stray out-of-order number is not a restart
+    articles: list[Article] = []
+    seen: dict[tuple[str, int], str] = {}
+    sections: list[str | None] = [None, None, None]
+    for i, m in enumerate(heads):
+        n = numbers[i]
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        body, headings = _split_old_body(text[m.end() : end])
+        issuance = i < restart
+        if (("i" if issuance else "a"), n) in seen and seen[(("i" if issuance else "a"), n)] == body:
+            sections = _apply_headings(sections, headings)
+            continue
+        seen[(("i" if issuance else "a"), n)] = body
+        if issuance:
+            art = Article(
+                id=old_issuance_id(n),
+                law=OLD_LAW_ID,
+                kind="issuance",
+                number=n,
+                label_ar=f"المادة ({to_arabic_digits(n)}) من مواد إصدار القانون رقم ١٢ لسنة ٢٠٠٣",
+                label_en=f"Enactment article {n} of Law 12/2003",
+                content=body,
+                sections=["مواد الإصدار"],
+            )
+        else:
+            art = Article(
+                id=old_article_id(n),
+                law=OLD_LAW_ID,
+                kind="article",
+                number=n,
+                label_ar=f"مادة ({to_arabic_digits(n)}) من القانون رقم ١٢ لسنة ٢٠٠٣",
+                label_en=f"Article {n} of Law 12/2003",
+                content=body,
+                sections=[s for s in sections if s],
+            )
+        articles.append(art)
+        sections = _apply_headings(sections, headings)
+    return articles
+
+
+def validate_old_law(articles: list[Article], expected: int = EXPECTED_OLD_LAW_ARTICLES) -> list[int]:
+    """Return the article numbers missing from 1..expected; raise on duplicates or empty text."""
+    articles = [a for a in articles if a.kind == "article"]
+    numbers = [a.number for a in articles]
+    dupes = sorted({n for n in numbers if numbers.count(n) > 1})
+    if dupes:
+        raise ValueError(f"Duplicate old-law articles: {dupes}")
+    empty = [a.id for a in articles if not a.content.strip()]
+    if empty:
+        raise ValueError(f"Empty old-law articles: {empty}")
+    return sorted(set(range(1, expected + 1)) - set(numbers))

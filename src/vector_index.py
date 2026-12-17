@@ -50,6 +50,7 @@ class VectorIndex:
         # float16 halves memory; scores are computed in float32.
         self.vectors = _normalize(vectors).astype(np.float16)
         self.ids = list(ids)
+        self._pos = {id_: i for i, id_ in enumerate(self.ids)}
         self.laws = np.asarray(laws)
         self.model = model
         self.fingerprint = fingerprint
@@ -60,6 +61,10 @@ class VectorIndex:
     @property
     def dimensions(self) -> int:
         return int(self.vectors.shape[1]) if len(self.vectors) else 0
+
+    def vector(self, id: str) -> np.ndarray:
+        """The stored (normalised) vector of one row, as float32."""
+        return self.vectors[self._pos[id]].astype(np.float32)
 
     def search(self, query: np.ndarray, k: int = 5, law: str | None = None) -> list[Hit]:
         q = _normalize(np.asarray(query, dtype=np.float32).reshape(-1))
