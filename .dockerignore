@@ -13,5 +13,6 @@ docs
 # Built by the indexer and mapper jobs; the api reads them through the data/files mount.
 data/files/index.npz
 data/files/article_map.json
+data/files/*.llm_cache.json
 data/files/labor law.pdf
 data/extract_text_from_pdf.py
