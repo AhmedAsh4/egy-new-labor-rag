@@ -19,6 +19,7 @@ from scripts.build_index import existing, load_all
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "frontend/public/search-index.json"
 CASES = ROOT / "tests/data/search_cases.json"
+HYBRID_CASES = ROOT / "tests/data/hybrid_cases.json"
 
 # Queries whose Python results the frontend test must reproduce exactly.
 CASE_QUERIES = [
@@ -44,6 +45,48 @@ def cases(chunk_paths: list[Path]) -> list[dict]:
     return out
 
 
+RRF_CASES = [
+    [["a", "b", "c"], ["c", "d", "a"]],
+    [["a"], ["b"]],
+    [["x", "y"], []],
+    [[], ["z", "y", "x"]],
+    [["p", "q", "r", "s"], ["s", "r", "q", "p"]],
+]
+
+
+def hybrid_cases(chunk_paths: list[Path]) -> dict:
+    """Fixtures for Python/TypeScript parity of RRF and hybrid search.
+
+    The dense vectors are random (16 dimensions, fixed seed), not a model's:
+    the point is that both implementations rank and fuse them identically.
+    """
+    import numpy as np
+
+    from src.hybrid import DenseIndex, hybrid_search, quantize, rrf
+
+    articles = load_all(chunk_paths)
+    lexical = LexicalIndex(articles)
+    rng = np.random.default_rng(14_2025)
+    dense = DenseIndex([a.id for a in articles], [a.law for a in articles], quantize(rng.standard_normal((len(articles), 16))), {"model": "random-test-vectors"})
+    queries = []
+    for q, law in CASE_QUERIES:
+        qv = [round(float(x), 6) for x in rng.standard_normal(16)]
+        queries.append(
+            {
+                "query": q,
+                "law": law,
+                "vector": qv,
+                "dense_ids": [h.id for h in dense.search(qv, 10, law=law)],
+                "hybrid": [[i, round(s, 12)] for i, s in hybrid_search(lexical, dense, q, qv, 5, law)],
+            }
+        )
+    return {
+        "rrf": [{"rankings": r, "fused": [[i, round(s, 12)] for i, s in rrf(r)]} for r in RRF_CASES],
+        "dense": dense.to_dict(),
+        "queries": queries,
+    }
+
+
 def build(chunk_paths: list[Path]) -> dict:
     articles = load_all(chunk_paths)
     index = LexicalIndex(articles)
@@ -61,6 +104,8 @@ def main() -> None:
     print(f"Wrote {len(data['docs'])} articles, {len(data['terms'])} terms ({size:.0f} KB) to {args.out}")
     CASES.write_text(json.dumps(cases(paths), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"Wrote {len(CASE_QUERIES)} test cases to {CASES}")
+    HYBRID_CASES.write_text(json.dumps(hybrid_cases(paths), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"Wrote hybrid test cases to {HYBRID_CASES}")
 
 
 if __name__ == "__main__":

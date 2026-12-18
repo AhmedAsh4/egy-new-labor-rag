@@ -1,14 +1,17 @@
 """Retrieval over the labour laws (14/2025 and 12/2003), optionally one law at a time.
 
-Two backends:
+Three backends:
 
+* **hybrid**: BM25 and bge-m3 rankings fused by reciprocal rank fusion
+  (src/hybrid.py). Needs the vector index and Cloudflare keys; if a query
+  cannot be embedded it falls back to BM25 for that query.
 * **semantic**: the query is embedded with bge-m3 on Cloudflare Workers AI and
   matched against the NumPy index (src/vector_index.py). Needs Cloudflare keys.
 * **lexical**: BM25 keyword search (src/lexical.py), built in memory from the
   chunks. Needs nothing; the browser runs the same index.
 
-``SEARCH_BACKEND`` picks one: ``auto`` (default: semantic when index.npz exists
-and Cloudflare keys are set, else lexical), ``semantic`` or ``lexical``.
+``SEARCH_BACKEND`` picks one: ``auto`` (default: hybrid when index.npz exists
+and Cloudflare keys are set, else lexical), ``hybrid``, ``semantic`` or ``lexical``.
 Answer generation lives in src/agent/.
 """
 
@@ -20,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from src.corpus import LAW_ID, Article, load_chunks
-from src.embeddings import CloudflareEmbedder, Embedder
+from src.embeddings import CloudflareEmbedder, Embedder, EmbeddingError
+from src.hybrid import DEPTH, fuse
 from src.lexical import LexicalIndex
 from src.vector_index import VectorIndex, corpus_fingerprint
 
@@ -62,8 +66,8 @@ class LaborRAG:
         self.index: VectorIndex | None = None
         self.lexical = LexicalIndex(loaded)
         choice = (backend or os.environ.get("SEARCH_BACKEND") or "auto").lower()
-        if choice not in ("auto", "semantic", "lexical"):
-            raise ValueError(f"SEARCH_BACKEND must be auto, semantic or lexical, got {choice!r}")
+        if choice not in ("auto", "hybrid", "semantic", "lexical"):
+            raise ValueError(f"SEARCH_BACKEND must be auto, hybrid, semantic or lexical, got {choice!r}")
         index_file = Path(index_file)
         if choice != "lexical" and index_file.exists():
             self.index = VectorIndex.load(index_file)
@@ -71,12 +75,12 @@ class LaborRAG:
             if self.index.fingerprint != expected:
                 raise ValueError("index.npz was built from different chunks; rebuild it with scripts/build_index.py")
         has_keys = embedder is not None or bool(os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN"))
-        if choice == "semantic":
-            self.backend = "semantic"
+        if choice in ("semantic", "hybrid"):
+            self.backend = choice
             if self.index is None:
-                logger.warning("SEARCH_BACKEND=semantic but there is no index at %s.", index_file)
+                logger.warning("SEARCH_BACKEND=%s but there is no index at %s.", choice, index_file)
         elif choice == "auto" and self.index is not None and has_keys:
-            self.backend = "semantic"
+            self.backend = "hybrid"
         else:
             self.backend = "lexical"
         logger.info("Search backend: %s, laws %s.", self.backend, self.laws)
@@ -92,14 +96,27 @@ class LaborRAG:
         return self._embedder
 
     def retrieve(self, query: str, k: int | None = None, law: str | None = LAW_ID) -> list[Retrieved]:
+        k = k or self.top_k
         if self.backend == "lexical":
-            hits = self.lexical.search(query, k or self.top_k, law=law)
-            return [Retrieved(self.articles[h.id], h.score) for h in hits]
+            return self._lexical(query, k, law)
         if self.index is None:
             raise IndexNotReady("The vector index has not been built yet.")
+        if self.backend == "hybrid":
+            try:
+                vector = self.embedder.embed([query])[0]
+            except EmbeddingError as e:
+                logger.warning("Query embedding failed, using BM25 only: %s", e)
+                return self._lexical(query, k, law)
+            lex = [h.id for h in self.lexical.search(query, DEPTH, law=law)]
+            dense = [h.id for h in self.index.search(vector, DEPTH, law=law) if h.id in self.articles]
+            fused = fuse(lex, dense, k, order=self.lexical.position)
+            return [Retrieved(self.articles[i], s) for i, s in fused]
         vector = self.embedder.embed([query])[0]
-        hits = self.index.search(vector, k or self.top_k, law=law)
+        hits = self.index.search(vector, k, law=law)
         return [Retrieved(self.articles[h.id], h.score) for h in hits if h.id in self.articles]
+
+    def _lexical(self, query: str, k: int, law: str | None) -> list[Retrieved]:
+        return [Retrieved(self.articles[h.id], h.score) for h in self.lexical.search(query, k, law=law)]
 
     def get(self, article_id: str) -> Article | None:
         return self.articles.get(article_id)

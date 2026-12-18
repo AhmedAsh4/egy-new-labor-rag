@@ -112,7 +112,7 @@ def test_health(rag, monkeypatch):
     assert body == {
         "status": "healthy",
         "index_ready": True,
-        "search": "semantic",
+        "search": "hybrid",
         "laws": ["14/2025"],
         "mapping_ready": MAPPING_FILE.exists(),  # the committed article_map.json is loaded
         "llm_configured": False,

@@ -126,6 +126,7 @@ class LexicalIndex:
     def __init__(self, articles: list[Article]) -> None:
         self.ids = [a.id for a in articles]
         self.laws = [a.law for a in articles]
+        self.position = {id_: i for i, id_ in enumerate(self.ids)}
         self.lengths: list[int] = []
         self.postings: dict[str, list[tuple[int, int]]] = {}
         for i, a in enumerate(articles):

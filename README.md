@@ -224,21 +224,62 @@ calculator branch and all four assumptions into `tests/data/calc_cases.json`;
 (amounts, step amounts, articles, open questions and extra values must match).
 After changing a rule, change both versions and rebuild the fixtures.
 
-## 🔎 Search in the browser
+## 🔎 Search: keyword, dense and hybrid (RRF)
 
-The "Search the law" tab runs entirely client side. `python -m scripts.build_search_index`
-turns the chunks of both laws into `frontend/public/search-index.json` (about 850 KB, 180 KB
-gzipped), and `frontend/src/lib/search.ts` scores queries with BM25 in the browser.
-`src/lexical.py` is the Python twin, used by the agent when no Cloudflare keys are set
-(`SEARCH_BACKEND=auto|lexical|semantic`). Both normalise Arabic the same way and use the
-light10 stemmer; `tests/data/search_cases.json` pins their rankings to each other.
+Search runs in two places, and both fuse keyword and dense rankings with
+**reciprocal rank fusion** (RRF: each article scores `Σ 1 / (60 + rank)` over
+the rankings it appears in; the top 50 of each ranking are fused). RRF needs no
+calibration between BM25 scores and cosine similarities, so an article both
+rankers like rises to the top, and a strong hit from either one still counts.
 
-It is keyword search: formal Arabic words like the law's own find the right articles, while
-dialect or English queries find little. The agent is told to search in formal Arabic terms.
+| Where | Keyword side | Dense side | Without the dense side |
+|---|---|---|---|
+| Agent / API (`src/rag.py`) | BM25 (`src/lexical.py`) | bge-m3 vectors in `data/files/index.npz`, queries embedded on Cloudflare Workers AI | BM25 only |
+| Browser (Search tab) | BM25 (`frontend/src/lib/search.ts`) | multilingual-e5-small vectors in `frontend/public/search-dense.json`, queries embedded in the browser | BM25 only |
 
-Why not a neural model in the browser: a multilingual embedding model is ~120 MB or more to
-download, and the agent would need the same model on the server to search the same way.
-The committed bge-m3 index stays available for the agent whenever Cloudflare keys are set.
+`SEARCH_BACKEND=auto|hybrid|semantic|lexical` picks the agent's backend. `auto`
+is hybrid when `index.npz` exists and Cloudflare keys are set, else lexical. In
+hybrid mode a query that fails to embed falls back to BM25.
+
+**Keyword index.** `python -m scripts.build_search_index` turns the chunks of
+both laws into `frontend/public/search-index.json` (about 850 KB, 180 KB gzipped).
+Python and the browser normalise Arabic the same way and use the light10 stemmer.
+On its own it is keyword search: formal Arabic words like the law's own find the
+right articles, while dialect or English queries find little.
+
+**Browser vectors (to build on a PC or Colab).** Model downloads are blocked in
+the cloud workspace, so the browser's vectors are built elsewhere and committed:
+
+```bash
+pip install -r requirements-embed.txt          # sentence-transformers
+python -m scripts.build_dense_index --check    # writes frontend/public/search-dense.json
+git add frontend/public/search-dense.json
+```
+
+Until that file exists the Search tab is keyword-only and shows no toggle. Once
+it exists, a "search by meaning" switch appears. Turning it on loads
+Transformers.js (pinned, from jsDelivr) and the 8-bit ONNX copy of the same
+model from Hugging Face, once, cached by the browser.
+
+**Why multilingual-e5-small in the browser:**
+
+| Model | Browser download | Quality for Arabic retrieval | Notes |
+|---|---|---|---|
+| **multilingual-e5-small** (chosen) | ~118 MB (q8) | good for its size | 384 dims; article vectors ~300 KB; 512-token limit (long articles are truncated) |
+| paraphrase-multilingual-MiniLM-L12-v2 | ~118 MB (q8) | weaker for retrieval | trained for sentence similarity; 128-token limit |
+| multilingual-e5-base | ~280 MB (q8) | better | 768 dims; heavy for phones |
+| bge-m3 (the agent's model) | ~570 MB (q8) | best | too heavy for a web page; stays on the server |
+
+Article vectors are stored as int8, each row scaled to ±127: in tests this keeps
+cosine ≥ 0.9999 against float vectors and 99% of the top-10 results. Smaller
+options if 118 MB is too much: embed queries on a small Cloudflare Worker with
+the agent's bge-m3 (a few KB per query, but a server and keys), or keep
+keyword-only search on mobile.
+
+**Parity.** `tests/data/search_cases.json` pins the BM25 rankings and
+`tests/data/hybrid_cases.json` pins RRF, dense ranking and hybrid results (with
+fixed random vectors) between `src/hybrid.py` and `frontend/src/lib/hybrid.ts`.
+`python -m scripts.build_search_index` rewrites both.
 
 Rebuild the index whenever the chunks change (a test fails until you do).
 

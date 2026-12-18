@@ -74,9 +74,10 @@ def test_backend_defaults_to_lexical_without_keys(monkeypatch, tmp_path):
     assert rag.retrieve("الأجر الإضافي", k=1)[0].article.id == "121"
 
 
-def test_backend_is_semantic_with_keys_and_index(new_law_index):
+def test_backend_is_hybrid_with_keys_and_index(new_law_index):
     rag = LaborRAG(ROOT / DEFAULT_CHUNKS[0], new_law_index, embedder=FakeEmbedder())
-    assert rag.backend == "semantic"
+    assert rag.backend == "hybrid"
+    assert LaborRAG(ROOT / DEFAULT_CHUNKS[0], new_law_index, embedder=FakeEmbedder(), backend="semantic").backend == "semantic"
 
 
 def test_backend_can_be_forced(monkeypatch, tmp_path):
