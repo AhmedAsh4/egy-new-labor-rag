@@ -16,7 +16,7 @@ Pay in lieu of notice (art. 164) and unused leave (art. 125) are separate: see
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
 from .common import CalcResult, Number, Step, dec, money, oq
@@ -50,7 +50,7 @@ def end_of_service(
     pro_rata: list[Step] = []
     if years != years.to_integral_value():
         common = [*oq("partial-years"), *common]
-        shown = years.quantize(Decimal("0.01"))
+        shown = years.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         pro_rata.append(
             Step(
                 f"Partial year counted pro rata (assumption): {shown} years of service",

@@ -213,6 +213,17 @@ so every result says which parts rest on it:
 Readings of the text that should be checked by hand have `kind="check"`. List
 both with `python -m src.calculators`.
 
+**In the browser.** `frontend/src/lib/law/` is a TypeScript port of the same
+calculators (plus `leave_pay` and `wages_due`, which the guided flow needs), so
+the static site's Calculate tab gives real results with no server. It uses exact
+fraction arithmetic and rounds half up to the piastre like the Python `Decimal`
+code. `python -m scripts.build_calc_fixtures` records 32 cases covering every
+calculator branch and all four assumptions into `tests/data/calc_cases.json`;
+`tests/test_calc_fixtures.py` checks the file is current, and
+`frontend/src/lib/law/__tests__/parity.test.ts` replays it through the TS port
+(amounts, step amounts, articles, open questions and extra values must match).
+After changing a rule, change both versions and rebuild the fixtures.
+
 ## 🔎 Search in the browser
 
 The "Search the law" tab runs entirely client side. `python -m scripts.build_search_index`

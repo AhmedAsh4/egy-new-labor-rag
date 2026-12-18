@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from .common import CalcResult, Number, Step, dec, money, oq
 
@@ -57,7 +57,7 @@ def annual_leave(
 
     if service < 1:
         months = service * 12
-        base = (FIRST_YEAR_DAYS * months / 12).quantize(Decimal("0.01"))
+        base = (FIRST_YEAR_DAYS * months / 12).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         why_en = f"under one year: 15 × {months.normalize()} months ÷ 12 (assumption)"
         why_ar = f"أقل من سنة: ١٥ × {months.normalize()} شهر ÷ ١٢ (افتراض)"
         questions += oq("leave-first-year")
@@ -99,25 +99,27 @@ def annual_leave(
     if daily_wage is None:
         return CalcResult(None, steps, questions, notes, extra=extra)
 
-    if refused_leave_in_writing:
-        steps.append(
-            Step(
-                "The worker refused the leave in writing, so the right to its pay lapses.",
-                "العامل رفض القيام بالإجازة كتابة، فسقط حقه فى مقابلها.",
-                ("125",),
-                Decimal("0.00"),
-            )
-        )
-        return CalcResult(Decimal("0.00"), steps, questions, notes, extra=extra)
+    pay = leave_pay(remaining, daily_wage, refused_leave_in_writing)
+    return CalcResult(pay.amount, [*steps, *pay.steps], [*questions, *pay.open_questions], notes, extra=extra)
 
+
+def leave_pay(days: Number, daily_wage: Number, refused_leave_in_writing: bool = False) -> CalcResult:
+    """Pay owed for unused leave days when the contract ends (art. 125)."""
+    remaining = dec(days, "days")
+    if refused_leave_in_writing:
+        step = Step(
+            "The worker refused the leave in writing, so the right to its pay lapses.",
+            "العامل رفض القيام بالإجازة كتابة، فسقط حقه فى مقابلها.",
+            ("125",),
+            Decimal("0.00"),
+        )
+        return CalcResult(Decimal("0.00"), [step])
     wage = dec(daily_wage, "daily_wage")
     value = wage * remaining
-    steps.append(
-        Step(
-            f"If the contract ends before the balance is used, its pay is owed: {remaining} × {wage}",
-            f"لو انتهت علاقة العمل قبل استنفاد الرصيد يستحق الأجر المقابل له: {remaining} × {wage}",
-            ("125",),
-            money(value),
-        )
+    step = Step(
+        f"If the contract ends before the balance is used, its pay is owed: {remaining} × {money(wage)}",
+        f"لو انتهت علاقة العمل قبل استنفاد الرصيد يستحق الأجر المقابل له: {remaining} × {money(wage)}",
+        ("125",),
+        money(value),
     )
-    return CalcResult(money(value), steps, [*questions, *oq("daily-wage", "wage-basis")], notes, extra=extra)
+    return CalcResult(money(value), [step], oq("daily-wage", "wage-basis"), extra={"days": remaining})

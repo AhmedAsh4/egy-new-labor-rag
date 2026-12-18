@@ -49,7 +49,7 @@ export default function App() {
           <InfoIcon />
           <strong>{t("demoNote")}</strong>
         </div>
-        {tab === "calc" && (
+        {tab === "compare" && (
           <div className="note" role="note">
             <InfoIcon />
             <span>{t("placeholderNote")}</span>
