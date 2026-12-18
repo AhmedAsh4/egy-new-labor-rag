@@ -7,6 +7,7 @@ from decimal import Decimal
 from .common import CalcResult, Number, Step, dec, money, oq
 
 HALF_YEAR = Decimal("0.5")
+FIRST_YEAR_DAYS = Decimal(15)
 TEN = Decimal(10)
 FIFTY = Decimal(50)
 
@@ -55,23 +56,20 @@ def annual_leave(
         return CalcResult(Decimal("0.00"), steps, extra={"entitlement_days": Decimal(0), "remaining_days": Decimal(0)})
 
     if service < 1:
-        steps.append(
-            Step(
-                "Six to twelve months of service: leave is in proportion to the period served, but the base of the proportion is not settled.",
-                "مدة الخدمة من ستة أشهر لأقل من سنة: الإجازة بنسبة المدة، وأساس النسبة غير محسوم.",
-                ("124",),
-            )
-        )
-        return CalcResult(None, steps, oq("leave-first-year"), extra={"entitlement_days": None, "remaining_days": None})
-
-    if disability:
+        months = service * 12
+        base = (FIRST_YEAR_DAYS * months / 12).quantize(Decimal("0.01"))
+        why_en = f"under one year: 15 × {months.normalize()} months ÷ 12 (assumption)"
+        why_ar = f"أقل من سنة: ١٥ × {months.normalize()} شهر ÷ ١٢ (افتراض)"
+        questions += oq("leave-first-year")
+    elif disability:
         base, why_en, why_ar = Decimal(45), "person with a disability or of short stature", "من الأشخاص ذوى الإعاقة والأقزام"
     elif all_years >= TEN or age_d > FIFTY:
         base, why_en, why_ar = Decimal(30), "ten full years of service or age over fifty", "عشر سنوات خدمة كاملة أو السن فوق خمسين"
         questions += oq("leave-50")
     else:
         base, why_en, why_ar = Decimal(21), "from the second year of service", "اعتبارًا من السنة الثانية"
-    questions += oq("leave-year")
+    if service >= 1:
+        questions += oq("leave-year")
     steps.append(Step(f"Yearly leave: {base} days ({why_en})", f"الإجازة السنوية: {base} يوم ({why_ar})", ("124",)))
 
     entitlement = base

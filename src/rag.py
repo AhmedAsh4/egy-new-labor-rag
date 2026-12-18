@@ -1,19 +1,27 @@
-"""Retrieval over the labour laws.
+"""Retrieval over the labour laws (14/2025 and 12/2003), optionally one law at a time.
 
-The query is embedded with bge-m3 on Cloudflare Workers AI and matched against
-a NumPy index of the articles (src/vector_index.py). The index holds Law
-14/2025 and, once its text is added, Law 12/2003; each search can be limited to
-one law. Answer generation lives in src/agent/.
+Two backends:
+
+* **semantic**: the query is embedded with bge-m3 on Cloudflare Workers AI and
+  matched against the NumPy index (src/vector_index.py). Needs Cloudflare keys.
+* **lexical**: BM25 keyword search (src/lexical.py), built in memory from the
+  chunks. Needs nothing; the browser runs the same index.
+
+``SEARCH_BACKEND`` picks one: ``auto`` (default: semantic when index.npz exists
+and Cloudflare keys are set, else lexical), ``semantic`` or ``lexical``.
+Answer generation lives in src/agent/.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
 from src.corpus import LAW_ID, Article, load_chunks
 from src.embeddings import CloudflareEmbedder, Embedder
+from src.lexical import LexicalIndex
 from src.vector_index import VectorIndex, corpus_fingerprint
 
 logger = logging.getLogger(__name__)
@@ -41,6 +49,7 @@ class LaborRAG:
         index_file: str | Path = DEFAULT_INDEX,
         embedder: Embedder | None = None,
         top_k: int = TOP_K,
+        backend: str | None = None,
     ) -> None:
         paths = [chunks_files] if isinstance(chunks_files, (str, Path)) else list(chunks_files)
         loaded = [a for p in paths if Path(p).exists() for a in load_chunks(p)]
@@ -51,19 +60,30 @@ class LaborRAG:
         self.top_k = top_k
         self._embedder = embedder
         self.index: VectorIndex | None = None
+        self.lexical = LexicalIndex(loaded)
+        choice = (backend or os.environ.get("SEARCH_BACKEND") or "auto").lower()
+        if choice not in ("auto", "semantic", "lexical"):
+            raise ValueError(f"SEARCH_BACKEND must be auto, semantic or lexical, got {choice!r}")
         index_file = Path(index_file)
-        if index_file.exists():
+        if choice != "lexical" and index_file.exists():
             self.index = VectorIndex.load(index_file)
             expected = corpus_fingerprint([a.embedding_text for a in loaded])
             if self.index.fingerprint != expected:
                 raise ValueError("index.npz was built from different chunks; rebuild it with scripts/build_index.py")
-            logger.info("Loaded %d vectors (%s) for laws %s.", len(self.index), self.index.model, self.laws)
+        has_keys = embedder is not None or bool(os.environ.get("CLOUDFLARE_ACCOUNT_ID") and os.environ.get("CLOUDFLARE_API_TOKEN"))
+        if choice == "semantic":
+            self.backend = "semantic"
+            if self.index is None:
+                logger.warning("SEARCH_BACKEND=semantic but there is no index at %s.", index_file)
+        elif choice == "auto" and self.index is not None and has_keys:
+            self.backend = "semantic"
         else:
-            logger.warning("No vector index at %s; run `python -m scripts.build_index` once Cloudflare keys exist.", index_file)
+            self.backend = "lexical"
+        logger.info("Search backend: %s, laws %s.", self.backend, self.laws)
 
     @property
     def ready(self) -> bool:
-        return self.index is not None
+        return self.backend == "lexical" or self.index is not None
 
     @property
     def embedder(self) -> Embedder:
@@ -72,6 +92,9 @@ class LaborRAG:
         return self._embedder
 
     def retrieve(self, query: str, k: int | None = None, law: str | None = LAW_ID) -> list[Retrieved]:
+        if self.backend == "lexical":
+            hits = self.lexical.search(query, k or self.top_k, law=law)
+            return [Retrieved(self.articles[h.id], h.score) for h in hits]
         if self.index is None:
             raise IndexNotReady("The vector index has not been built yet.")
         vector = self.embedder.embed([query])[0]

@@ -59,10 +59,12 @@ def test_missing_old_law_file_is_skipped(built, tmp_path):
 
 
 def test_missing_index_is_reported_not_fatal(tmp_path):
-    rag = LaborRAG(CHUNKS, tmp_path / "missing.npz", embedder=FakeEmbedder())
+    rag = LaborRAG(CHUNKS, tmp_path / "missing.npz", embedder=FakeEmbedder(), backend="semantic")
     assert not rag.ready
     with pytest.raises(IndexNotReady):
         rag.retrieve("x")
+    # with the default backend choice, keyword search takes over
+    assert LaborRAG(CHUNKS, tmp_path / "missing.npz", embedder=FakeEmbedder()).ready
 
 
 def test_index_from_other_chunks_is_rejected(tmp_path, built):

@@ -38,7 +38,7 @@ def calc_payload(r: CalcResult) -> dict:
 
 def make_tools(rag: LaborRAG, mapping: Mapping | None = None) -> list[StructuredTool]:
     def search_law(query: str, law: Literal["14/2025", "12/2003"] = LAW_ID, k: int = 5) -> str:
-        """Search the text of Labour Law 14/2025 (default) or the old Law 12/2003 and return the most relevant articles."""
+        """Search the text of Labour Law 14/2025 (default) or the old Law 12/2003 and return the most relevant articles. Write the query in formal Arabic legal terms (e.g. "الإجازة السنوية", "مهلة الإخطار", "الأجر الإضافي"), not dialect or English: the search may be keyword-based."""
         if law not in rag.laws:
             return _dump({"error": f"Law {law} is not loaded yet.", "article_ids": []})
         hits = rag.retrieve(query, k=max(1, min(k, 8)), law=law)
@@ -71,18 +71,34 @@ def make_tools(rag: LaborRAG, mapping: Mapping | None = None) -> list[Structured
         service_years: float,
         case: Literal["fixed_term_employer", "unlawful_dismissal", "economic", "after_sixty"],
         has_insurance_rights: bool | None = None,
+        service_months: float = 0,
     ) -> str:
-        """Amount owed per year of service when a contract ends: fixed_term_employer (art. 154), unlawful_dismissal (art. 165/168, a minimum), economic (art. 241), after_sixty (art. 172; needs has_insurance_rights)."""
-        return _calc(end_of_service, monthly_wage=monthly_wage, service_years=service_years, case=case, has_insurance_rights=has_insurance_rights)
+        """Amount owed per year of service when a contract ends: fixed_term_employer (art. 154), unlawful_dismissal (art. 165/168, a minimum), economic (art. 241), after_sixty (art. 172; needs has_insurance_rights). Partial years count pro rata (an assumption)."""
+        return _calc(
+            end_of_service,
+            monthly_wage=monthly_wage,
+            service_years=service_years,
+            case=case,
+            has_insurance_rights=has_insurance_rights,
+            service_months=service_months,
+        )
 
     def notice_pay(
         monthly_wage: float,
         ended_by: Literal["employer", "worker"],
         notice_served_months: float = 0,
         agreed_notice_months: float = 3,
+        employer_waived: bool = False,
     ) -> str:
-        """Notice period (3 months, art. 156) and the pay in lieu owed when an open-ended contract is ended (art. 164)."""
-        return _calc(notice, monthly_wage=monthly_wage, ended_by=ended_by, notice_served_months=notice_served_months, agreed_notice_months=agreed_notice_months)
+        """Notice period (3 months, art. 156) and the pay in lieu owed when an open-ended contract is ended (art. 164). If the worker left early, extra.owed_by_worker is what they may owe the employer (an assumption)."""
+        return _calc(
+            notice,
+            monthly_wage=monthly_wage,
+            ended_by=ended_by,
+            notice_served_months=notice_served_months,
+            agreed_notice_months=agreed_notice_months,
+            employer_waived=employer_waived,
+        )
 
     def annual_leave_days(
         service_years: float,
@@ -108,17 +124,19 @@ def make_tools(rag: LaborRAG, mapping: Mapping | None = None) -> list[Structured
         )
 
     def overtime_pay(
-        hourly_wage: float,
+        hourly_wage: float | None = None,
         day_hours: float = 0,
         night_hours: float = 0,
         rest_days_worked: float = 0,
         holiday_days_worked: float = 0,
         daily_wage: float | None = None,
+        monthly_wage: float | None = None,
     ) -> str:
-        """Minimum overtime pay (+35% day, +70% night, art. 121) and extra pay for rest days (art. 121) and holidays (art. 129). The hourly wage must be given."""
+        """Minimum overtime pay (+35% day, +70% night, art. 121) and extra pay for rest days (art. 121) and holidays (art. 129). Give hourly_wage, or monthly_wage to derive it as monthly / 30 / 8 (an assumption)."""
         return _calc(
             overtime,
             hourly_wage=hourly_wage,
+            monthly_wage=monthly_wage,
             day_hours=day_hours,
             night_hours=night_hours,
             rest_days_worked=rest_days_worked,

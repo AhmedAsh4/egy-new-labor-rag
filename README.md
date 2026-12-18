@@ -2,9 +2,14 @@
 
 A Retrieval-Augmented Generation (RAG) system for answering questions about the New Egyptian Labor Law No. 14 of 2025.
 
+> **Portfolio demo, not legal advice.** This project shows how a legal assistant can be built. Its answers and
+> figures may be wrong, and some calculations rest on stated assumptions where the law is silent (see
+> [Calculation tools](#-calculation-tools)). For a real problem, ask a lawyer or the labour office.
+
 ## 🌟 Features
 
-- **Semantic Search**: bge-m3 embeddings (Cloudflare Workers AI) and a small NumPy vector index over every article, including the 13 enactment articles
+- **Search without keys**: BM25 keyword search over both laws, built at build time into a static file and run in the browser (and by the agent), no model or API key needed
+- **Semantic search (optional)**: bge-m3 embeddings (Cloudflare Workers AI) and a small NumPy vector index, used by the agent when Cloudflare keys are set
 - **Calculation tools**: end-of-service amounts, annual leave, notice and overtime under Law 14/2025, each with step-by-step working and article citations (`src/calculators/`)
 - **Smart Answer Generation**: Powered by compatible language models for accurate, citation-backed responses
 - **Bilingual Support**: Handles both Arabic and English queries seamlessly
@@ -162,12 +167,13 @@ GET http://localhost:8000/health
 
 ## 🛠️ Tech Stack
 
-- **Embeddings**: `@cf/baai/bge-m3` on Cloudflare Workers AI (1024 dimensions)
+- **Keyword search**: BM25 with Arabic normalisation and light stemming, in Python and in the browser
+- **Embeddings (optional)**: `@cf/baai/bge-m3` on Cloudflare Workers AI (1024 dimensions)
 - **Vector index**: NumPy, exact cosine search (about 0.6 MB for the whole law)
 - **LLM**: any OpenAI-compatible chat endpoint (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); default Groq `openai/gpt-oss-120b`
 - **Agent**: LangGraph (tool calling, citation check)
 - **Backend**: FastAPI
-- **Frontend**: Streamlit
+- **Frontend**: React + Vite (`frontend/`, for Cloudflare Pages); the older Streamlit app is in `src/app.py`
 
 ## 📊 Agent pipeline
 
@@ -193,9 +199,37 @@ r.articles        # ['156', '164']
 r.open_questions  # readings that still need checking
 ```
 
-Every figure comes from the law text and cites its article. Where the text is
-unclear the calculators leave the amount open instead of guessing; list those
-open questions with `python -m src.calculators`.
+Every figure cites its article. Where the law is silent, the calculators apply
+a stated **assumption** and list it in `open_questions` with `kind="assumption"`,
+so every result says which parts rest on it:
+
+| Assumption | Rule used | Articles |
+|---|---|---|
+| `hourly-wage` | hourly wage = monthly wage ÷ 30 ÷ 8 (when no hourly wage is given) | 2, 117, 121 |
+| `partial-years` | partial years of service count pro rata (4 years 6 months = 4.5) | 154, 165, 172, 241 |
+| `leave-first-year` | 6 to 12 months of service: leave = 15 days × months ÷ 12 | 124 |
+| `worker-short-notice` | a worker who leaves without serving the notice may owe the employer their wage for the unserved part, unless the employer waived it (low confidence) | 161, 164 |
+
+Readings of the text that should be checked by hand have `kind="check"`. List
+both with `python -m src.calculators`.
+
+## 🔎 Search in the browser
+
+The "Search the law" tab runs entirely client side. `python -m scripts.build_search_index`
+turns the chunks of both laws into `frontend/public/search-index.json` (about 850 KB, 180 KB
+gzipped), and `frontend/src/lib/search.ts` scores queries with BM25 in the browser.
+`src/lexical.py` is the Python twin, used by the agent when no Cloudflare keys are set
+(`SEARCH_BACKEND=auto|lexical|semantic`). Both normalise Arabic the same way and use the
+light10 stemmer; `tests/data/search_cases.json` pins their rankings to each other.
+
+It is keyword search: formal Arabic words like the law's own find the right articles, while
+dialect or English queries find little. The agent is told to search in formal Arabic terms.
+
+Why not a neural model in the browser: a multilingual embedding model is ~120 MB or more to
+download, and the agent would need the same model on the server to search the same way.
+The committed bge-m3 index stays available for the agent whenever Cloudflare keys are set.
+
+Rebuild the index whenever the chunks change (a test fails until you do).
 
 ## 🤝 Contributing
 
@@ -203,7 +237,9 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## ⚠️ Legal Disclaimer
 
-This system provides legal information only, not legal advice. Consult a qualified lawyer for specific legal counsel regarding Egyptian Labor Law matters.
+This is a portfolio demo. It gives general legal information only, not legal advice: answers and figures
+may be wrong, and some calculations rest on the assumptions listed above. Consult a qualified lawyer or
+the labour office for a real case. The site shows the same notice on every page.
 
 ## 👨‍💻 Author
 

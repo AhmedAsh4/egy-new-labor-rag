@@ -35,22 +35,36 @@ def end_of_service(
     service_years: Number,
     case: Case,
     has_insurance_rights: bool | None = None,
+    service_months: Number = 0,
 ) -> CalcResult:
     """Amount owed to the worker for the given ending of the contract.
 
-    ``service_years`` is used exactly as given (see open question ``partial-years``).
+    Partial years count pro rata (assumption ``partial-years``): pass 4.5, or
+    ``service_years=4, service_months=6``.
     For ``after_sixty``, pass ``service_years`` = years served after age 60 and
     ``has_insurance_rights`` = whether social insurance covers that period.
     """
     wage = dec(monthly_wage, "monthly_wage")
-    years = dec(service_years, "service_years")
-    common = oq("wage-basis", "partial-years")
+    years = dec(service_years, "service_years") + dec(service_months, "service_months") / 12
+    common = oq("wage-basis")
+    pro_rata: list[Step] = []
+    if years != years.to_integral_value():
+        common = [*oq("partial-years"), *common]
+        shown = years.quantize(Decimal("0.01"))
+        pro_rata.append(
+            Step(
+                f"Partial year counted pro rata (assumption): {shown} years of service",
+                f"كسر السنة محسوب بنسبته (افتراض): {shown} سنة خدمة",
+            )
+        )
+        years = shown
 
     if case == "fixed_term_employer":
         amount = wage * ONE * years
         return CalcResult(
             amount=money(amount),
             steps=[
+                *pro_rata,
                 Step(
                     f"Employer ended a fixed-term contract: one month's wage per year of service = {wage} × {years}",
                     f"إنهاء صاحب العمل لعقد محدد المدة: أجر شهر عن كل سنة خدمة = {wage} × {years}",
@@ -67,6 +81,7 @@ def end_of_service(
             amount=money(amount),
             is_minimum=True,
             steps=[
+                *pro_rata,
                 Step(
                     f"Unlawful dismissal: at least two months' wage per year of service = {wage} × 2 × {years}",
                     f"إنهاء بسبب غير مشروع: تعويض لا يقل عن أجر شهرين عن كل سنة خدمة = {wage} × ٢ × {years}",
@@ -90,6 +105,7 @@ def end_of_service(
         return CalcResult(
             amount=money(a1 + a2),
             steps=[
+                *pro_rata,
                 Step(
                     f"First five years: one month's wage per year = {wage} × {first}",
                     f"أول خمس سنوات: أجر شهر عن كل سنة = {wage} × {first}",
@@ -129,6 +145,7 @@ def end_of_service(
         return CalcResult(
             amount=money(a1 + a2),
             steps=[
+                *pro_rata,
                 Step(
                     f"First five years after 60: half a month's last wage per year = {wage} × 0.5 × {first}",
                     f"أول خمس سنوات بعد الستين: أجر نصف شهر عن كل سنة = {wage} × ٠٫٥ × {first}",

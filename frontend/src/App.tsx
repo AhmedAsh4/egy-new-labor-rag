@@ -3,12 +3,13 @@ import { useI18n } from "./i18n/context";
 import { Header, type Tab } from "./components/Header";
 import { Calculator, type Step } from "./components/Calculator";
 import { Compare } from "./components/Compare";
+import { Search } from "./components/Search";
 import type { ChatMessage } from "./components/FollowUpChat";
 import { InfoIcon } from "./components/icons";
 import { defaultValues, type FormValues, type Situation } from "./data/situations";
 import { COMPARISONS } from "./data/placeholder/comparisons";
 
-const tabFromHash = (): Tab => (location.hash === "#compare" ? "compare" : "calc");
+const tabFromHash = (): Tab => (location.hash === "#compare" ? "compare" : location.hash === "#search" ? "search" : "calc");
 
 export default function App() {
   const { t } = useI18n();
@@ -44,12 +45,20 @@ export default function App() {
       </a>
       <Header tab={tab} />
       <main id="main" className="wrap">
-        <div className="note" role="note">
+        <div className="note demo" role="note">
           <InfoIcon />
-          <span>{t("placeholderNote")}</span>
+          <strong>{t("demoNote")}</strong>
         </div>
+        {tab === "calc" && (
+          <div className="note" role="note">
+            <InfoIcon />
+            <span>{t("placeholderNote")}</span>
+          </div>
+        )}
         <div className="view">
-          {tab === "calc" ? (
+          {tab === "search" ? (
+            <Search />
+          ) : tab === "calc" ? (
             <Calculator
               step={step}
               situation={situation}

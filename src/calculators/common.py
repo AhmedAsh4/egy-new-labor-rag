@@ -1,10 +1,13 @@
 """Shared types for the Law 14/2025 calculators.
 
 Every rule a calculator applies cites its article. Where the law's text is
-unclear or silent, the calculator does not pick an answer: it either asks the
-caller for the figure (e.g. the hourly wage) or leaves the amount as ``None``,
-and attaches an entry from ``OPEN_QUESTIONS``. Interpretations that are applied
-but should be checked by hand are in the same register with ``kind="check"``.
+unclear or silent, the calculator applies a stated assumption and attaches it
+from ``OPEN_QUESTIONS`` with ``kind="assumption"``; the result shows it so a
+reader knows the figure rests on it. Readings of the text that should be
+checked by hand are in the same register with ``kind="check"``.
+
+This is a portfolio demo, not legal advice: the assumptions are reasonable
+readings, not settled law.
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ def money(d: Decimal) -> Decimal:
 @dataclass(frozen=True)
 class OpenQuestion:
     id: str
-    kind: Literal["todo", "check"]  # todo: not implemented; check: implemented reading to verify
+    kind: Literal["assumption", "check"]  # assumption: the law is silent, we chose a rule; check: a reading to verify
     articles: tuple[str, ...]
     question: str
 
@@ -94,17 +97,19 @@ OPEN_QUESTIONS: dict[str, OpenQuestion] = {
         ),
         Q(
             "hourly-wage",
-            "todo",
-            ("117", "121"),
-            "Art. 121 bases overtime on 'أجر ساعة عمله الأصلية' but no article converts a monthly or daily wage "
-            "into an hourly wage. The overtime calculator therefore takes the hourly wage as an input.",
+            "assumption",
+            ("2", "117", "121"),
+            "ASSUMPTION: hourly wage = monthly wage ÷ 30 ÷ 8. Art. 121 bases overtime on 'أجر ساعة عمله الأصلية' "
+            "but no article converts a monthly wage into an hourly one; we use the 30-day month (art. 2) and the "
+            "8-hour maximum working day (art. 117). An hourly wage passed in directly is used as is.",
         ),
         Q(
             "partial-years",
-            "todo",
+            "assumption",
             ("154", "165", "172", "241"),
-            "How a partial year of service counts for 'per year of service' payments (pro rata, completed years "
-            "only, or rounding) is not stated. The calculators use the service years exactly as passed in.",
+            "ASSUMPTION: a partial year of service counts pro rata (e.g. 4 years 6 months = 4.5 years) for 'per "
+            "year of service' payments. The law does not say whether partial years count pro rata, are dropped or "
+            "are rounded.",
         ),
         Q(
             "art154-scope",
@@ -139,12 +144,11 @@ OPEN_QUESTIONS: dict[str, OpenQuestion] = {
         ),
         Q(
             "leave-first-year",
-            "todo",
+            "assumption",
             ("124",),
-            "Art. 124 gives 15 days 'in the first year' (item 1) and, for service under one year, leave 'in "
-            "proportion to the period served' if at least six months were served (para. 2). The base of the "
-            "proportion and how item 1 relates to para. 2 are unclear, so leave for 6-12 months of service is "
-            "left uncalculated.",
+            "ASSUMPTION: for 6 to 12 months of service, leave = 15 days × months served ÷ 12. Art. 124 gives 15 days "
+            "'in the first year' and, for service under one year, leave 'in proportion to the period served' after "
+            "at least six months, without saying what the proportion is taken of; we take it of the 15 days.",
         ),
         Q(
             "leave-year",
@@ -170,10 +174,13 @@ OPEN_QUESTIONS: dict[str, OpenQuestion] = {
         ),
         Q(
             "worker-short-notice",
-            "todo",
+            "assumption",
             ("161", "164"),
-            "When the worker leaves without the three months' notice, art. 164 says the contract ends when they "
-            "leave; no article found sets what the worker then owes the employer. Not calculated.",
+            "ASSUMPTION (low confidence): a worker who leaves without serving the notice may owe the employer an "
+            "amount equal to their wage for the unserved part, mirroring the employer's duty in art. 164 and the "
+            "general civil-law rule for open-ended contracts, unless the employer waived the notice (art. 161 para. "
+            "2). Art. 164 itself only says the contract ends when the worker leaves; sources disagree on what the "
+            "worker owes, and a court may require proof of actual damage.",
         ),
         Q(
             "notice-partial",

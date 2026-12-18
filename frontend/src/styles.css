@@ -46,6 +46,7 @@ h2:focus { outline: none; }
 nav.tabs { display: flex; gap: 4px; padding-top: 6px; overflow-x: auto; }
 nav.tabs a { color: #dfe5ff; text-decoration: none; padding: 12px 18px; border-radius: 12px 12px 0 0; font-weight: 500; white-space: nowrap; min-height: 44px; }
 nav.tabs a[aria-current="page"] { background: var(--bg); color: var(--ink); font-weight: 700; }
+@media (max-width: 480px) { nav.tabs { gap: 0; } nav.tabs a { padding: 12px 10px; font-size: 14px; } }
 
 /* Placeholder labelling */
 .note { background: var(--exbg); color: var(--ex); font-size: 14px; padding: 10px 14px; border-radius: 10px; margin: 18px 0 0; display: flex; gap: 8px; align-items: flex-start; }
@@ -164,3 +165,12 @@ ins { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--o
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Law search */
+.small { font-size: 13px; }
+.results { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 12px; }
+.results .full { white-space: pre-line; margin: 8px 0 0; }
+.results summary { cursor: pointer; margin-top: 8px; }
+.results details[open] summary { display: none; }
+.ask + .chips { margin-top: 10px; }
+.note.demo { background: var(--accsoft); color: var(--ink); }
