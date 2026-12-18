@@ -13,21 +13,40 @@ HOLIDAY_EXTRA = Decimal(2)  # "مثلى هذا الأجر" (art. 129)
 
 
 def overtime(
-    hourly_wage: Number,
+    hourly_wage: Number | None = None,
     day_hours: Number = 0,
     night_hours: Number = 0,
     rest_days_worked: Number = 0,
     holiday_days_worked: Number = 0,
     daily_wage: Number | None = None,
+    monthly_wage: Number | None = None,
 ) -> CalcResult:
     """Minimum extra pay for overtime hours and for work on rest days and holidays.
 
-    ``hourly_wage`` is required because the law gives no way to derive it
-    (open question ``hourly-wage``). ``daily_wage`` is needed only for rest-day
-    and holiday work. Night means sunset to sunrise (art. 1 item 12).
-    The amounts are minimums: a contract may set more (art. 121).
+    Give ``hourly_wage``, or ``monthly_wage`` to derive it as monthly ÷ 30 ÷ 8
+    (assumption ``hourly-wage``). ``daily_wage`` (or ``monthly_wage`` ÷ 30) is
+    needed only for rest-day and holiday work. Night means sunset to sunrise
+    (art. 1 item 12). The amounts are minimums: a contract may set more (art. 121).
     """
-    hourly = dec(hourly_wage, "hourly_wage")
+    steps: list[Step] = []
+    questions = oq("wage-basis")
+    monthly = dec(monthly_wage, "monthly_wage") if monthly_wage is not None else None
+    if hourly_wage is not None:
+        hourly = dec(hourly_wage, "hourly_wage")
+    elif monthly is not None:
+        hourly = monthly / 30 / 8
+        questions = [*oq("hourly-wage"), *questions]
+        steps.append(
+            Step(
+                f"Hourly wage (assumption) = monthly wage ÷ 30 days ÷ 8 hours = {monthly} ÷ 30 ÷ 8 = {money(hourly)}",
+                f"أجر الساعة (افتراض) = الأجر الشهرى ÷ ٣٠ يوم ÷ ٨ ساعات = {monthly} ÷ ٣٠ ÷ ٨ = {money(hourly)}",
+                ("2", "117"),
+            )
+        )
+    else:
+        raise ValueError("give hourly_wage or monthly_wage")
+    if daily_wage is None and monthly is not None:
+        daily_wage = monthly / 30
     day_h = dec(day_hours, "day_hours")
     night_h = dec(night_hours, "night_hours")
     rest_d = dec(rest_days_worked, "rest_days_worked")
@@ -35,9 +54,7 @@ def overtime(
     if (rest_d or hol_d) and daily_wage is None:
         raise ValueError("daily_wage is needed for rest-day or holiday work")
 
-    steps: list[Step] = []
     total = Decimal(0)
-    questions = oq("hourly-wage", "wage-basis")
 
     if day_h:
         a = day_h * hourly * DAY_RATE

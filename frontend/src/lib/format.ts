@@ -5,8 +5,9 @@ export function formatNumber(lang: Lang, n: number, maxDigits = 0): string {
   return new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-US", { maximumFractionDigits: maxDigits }).format(n);
 }
 
+/** EGP with up to two decimals (piastres), as the calculators round. */
 export function formatMoney(lang: Lang, n: number): string {
-  return `${formatNumber(lang, Math.round(n))} ${STRINGS[lang].egp}`;
+  return `${formatNumber(lang, n, 2)} ${STRINGS[lang].egp}`;
 }
 
 export function formatValue(lang: Lang, n: number, unit: Unit): string {

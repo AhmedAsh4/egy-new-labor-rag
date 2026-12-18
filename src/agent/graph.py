@@ -41,9 +41,9 @@ Rules:
    - its enactment articles: [Enactment article 4] / [مادة إصدار ٤]
    - Law 12/2003: [Article 47 of Law 12/2003] / [مادة ٤٧ من قانون ١٢ لسنة ٢٠٠٣]
    Cite one article per bracket, and only articles that a tool returned.
-4. When a calculator reports open_questions, tell the user which parts are not settled by the law. When is_minimum is true, say the amount is a minimum.
+4. Calculator results list open_questions. For kind "assumption", say plainly that the figure rests on that assumption (the law is silent). When is_minimum is true, say the amount is a minimum.
 5. Answer in the language of the user's question (Egyptian Arabic is fine). Be short and practical.
-6. This is legal information, not legal advice; suggest a lawyer or the labour office for disputes."""
+6. This is a portfolio demo giving general legal information, not legal advice; for a real case suggest a lawyer or the labour office."""
 
 CORRECTION = (
     "Your answer must cite the articles it relies on, in the exact bracket forms from the rules, "

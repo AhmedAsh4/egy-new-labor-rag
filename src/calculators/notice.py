@@ -15,12 +15,18 @@ def notice(
     ended_by: Literal["employer", "worker"],
     notice_served_months: Number = 0,
     agreed_notice_months: Number = STATUTORY_NOTICE_MONTHS,
+    employer_waived: bool = False,
 ) -> CalcResult:
     """Notice owed when an open-ended contract is ended.
 
     ``notice_served_months``: how much of the notice ran before the contract
     ended (0 if none was given). ``agreed_notice_months``: a longer notice agreed
     in the contract (art. 161 allows longer, never shorter).
+    ``employer_waived``: the employer let the worker off the notice (art. 161 para. 2).
+
+    ``amount`` is what the employer owes the worker. When the worker leaves
+    early, what the worker may owe the employer is in ``extra["owed_by_worker"]``
+    (assumption ``worker-short-notice``).
     """
     wage = dec(monthly_wage, "monthly_wage")
     served = dec(notice_served_months, "notice_served_months")
@@ -63,7 +69,29 @@ def notice(
             )
         )
         notes = ["The employer may waive all or part of the worker's notice (art. 161 para. 2)."]
-        open_q = oq("worker-short-notice") if unserved else []
+        open_q = []
+        owed = Decimal("0.00")
+        if unserved and employer_waived:
+            steps.append(
+                Step(
+                    "The employer waived the notice, so the worker owes nothing for leaving early.",
+                    "صاحب العمل أعفى العامل من مهلة الإخطار، فلا يلتزم العامل بشيء عن تركه العمل مبكرًا.",
+                    ("161",),
+                    Decimal("0.00"),
+                )
+            )
+        elif unserved:
+            owed = money(wage * unserved)
+            open_q = oq("worker-short-notice", "wage-basis")
+            steps.append(
+                Step(
+                    f"Assumption: the worker may owe the employer their wage for the unserved notice = {wage} × {unserved} = {owed}",
+                    f"افتراض: قد يلتزم العامل لصاحب العمل بأجره عن الجزء الباقى من المهلة = {wage} × {unserved} = {owed}",
+                    ("161", "164"),
+                    owed,
+                )
+            )
+        extra["owed_by_worker"] = owed
         return CalcResult(Decimal("0.00"), steps, open_q, notes, extra=extra)
 
     raise ValueError(f"ended_by must be 'employer' or 'worker', got {ended_by!r}")

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from .common import CalcResult, Number, Step, dec, money, oq
 
 HALF_YEAR = Decimal("0.5")
+FIRST_YEAR_DAYS = Decimal(15)
 TEN = Decimal(10)
 FIFTY = Decimal(50)
 
@@ -55,23 +56,20 @@ def annual_leave(
         return CalcResult(Decimal("0.00"), steps, extra={"entitlement_days": Decimal(0), "remaining_days": Decimal(0)})
 
     if service < 1:
-        steps.append(
-            Step(
-                "Six to twelve months of service: leave is in proportion to the period served, but the base of the proportion is not settled.",
-                "مدة الخدمة من ستة أشهر لأقل من سنة: الإجازة بنسبة المدة، وأساس النسبة غير محسوم.",
-                ("124",),
-            )
-        )
-        return CalcResult(None, steps, oq("leave-first-year"), extra={"entitlement_days": None, "remaining_days": None})
-
-    if disability:
+        months = service * 12
+        base = (FIRST_YEAR_DAYS * months / 12).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        why_en = f"under one year: 15 × {months.normalize()} months ÷ 12 (assumption)"
+        why_ar = f"أقل من سنة: ١٥ × {months.normalize()} شهر ÷ ١٢ (افتراض)"
+        questions += oq("leave-first-year")
+    elif disability:
         base, why_en, why_ar = Decimal(45), "person with a disability or of short stature", "من الأشخاص ذوى الإعاقة والأقزام"
     elif all_years >= TEN or age_d > FIFTY:
         base, why_en, why_ar = Decimal(30), "ten full years of service or age over fifty", "عشر سنوات خدمة كاملة أو السن فوق خمسين"
         questions += oq("leave-50")
     else:
         base, why_en, why_ar = Decimal(21), "from the second year of service", "اعتبارًا من السنة الثانية"
-    questions += oq("leave-year")
+    if service >= 1:
+        questions += oq("leave-year")
     steps.append(Step(f"Yearly leave: {base} days ({why_en})", f"الإجازة السنوية: {base} يوم ({why_ar})", ("124",)))
 
     entitlement = base
@@ -101,25 +99,27 @@ def annual_leave(
     if daily_wage is None:
         return CalcResult(None, steps, questions, notes, extra=extra)
 
-    if refused_leave_in_writing:
-        steps.append(
-            Step(
-                "The worker refused the leave in writing, so the right to its pay lapses.",
-                "العامل رفض القيام بالإجازة كتابة، فسقط حقه فى مقابلها.",
-                ("125",),
-                Decimal("0.00"),
-            )
-        )
-        return CalcResult(Decimal("0.00"), steps, questions, notes, extra=extra)
+    pay = leave_pay(remaining, daily_wage, refused_leave_in_writing)
+    return CalcResult(pay.amount, [*steps, *pay.steps], [*questions, *pay.open_questions], notes, extra=extra)
 
+
+def leave_pay(days: Number, daily_wage: Number, refused_leave_in_writing: bool = False) -> CalcResult:
+    """Pay owed for unused leave days when the contract ends (art. 125)."""
+    remaining = dec(days, "days")
+    if refused_leave_in_writing:
+        step = Step(
+            "The worker refused the leave in writing, so the right to its pay lapses.",
+            "العامل رفض القيام بالإجازة كتابة، فسقط حقه فى مقابلها.",
+            ("125",),
+            Decimal("0.00"),
+        )
+        return CalcResult(Decimal("0.00"), [step])
     wage = dec(daily_wage, "daily_wage")
     value = wage * remaining
-    steps.append(
-        Step(
-            f"If the contract ends before the balance is used, its pay is owed: {remaining} × {wage}",
-            f"لو انتهت علاقة العمل قبل استنفاد الرصيد يستحق الأجر المقابل له: {remaining} × {wage}",
-            ("125",),
-            money(value),
-        )
+    step = Step(
+        f"If the contract ends before the balance is used, its pay is owed: {remaining} × {money(wage)}",
+        f"لو انتهت علاقة العمل قبل استنفاد الرصيد يستحق الأجر المقابل له: {remaining} × {money(wage)}",
+        ("125",),
+        money(value),
     )
-    return CalcResult(money(value), steps, [*questions, *oq("daily-wage", "wage-basis")], notes, extra=extra)
+    return CalcResult(money(value), [step], oq("daily-wage", "wage-basis"), extra={"days": remaining})

@@ -1,11 +1,13 @@
 # Placeholder data — NOT taken from the law
 
-Everything in this folder is example content so the guided-flow UI can be built
-and reviewed before the real work exists:
+Everything in this folder is example content so the guided-flow UI could be
+built and reviewed before the real work existed:
 
-- `rules.ts` — calculation rules (multipliers, leave balances, divisors).
-- `articles.ts` — article numbers/titles linked to each calculator result.
 - `comparisons.ts` — Law 12/2003 vs Law 14/2025 article pairs and their text.
+
+The Calculate tab no longer uses placeholders: it runs the real calculators in
+`src/lib/law` (a port of `src/calculators`, checked against
+`tests/data/calc_cases.json`) and shows article text from the search index.
 
 None of these numbers, rules, article numbers or texts were checked against
 Law 12/2003 or Law 14/2025. Each record carries `placeholder: true`, and the UI

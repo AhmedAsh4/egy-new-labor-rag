@@ -75,7 +75,7 @@ export const SITUATION_INFO: Record<Situation, SituationInfo> = {
           { value: "none", label: { ar: "من غير سبب واضح", en: "No clear reason" } },
           { value: "econ", label: { ar: "ظروف اقتصادية", en: "Economic reasons" } },
           { value: "misconduct", label: { ar: "اتهام بخطأ جسيم", en: "Alleged serious misconduct" } },
-          { value: "fixed", label: { ar: "انتهاء عقد محدد المدة", en: "Fixed-term contract ended" } },
+          { value: "fixed", label: { ar: "إنهاء عقد محدد المدة قبل ميعاده", en: "Employer ended a fixed-term contract" } },
         ],
       },
       {
@@ -133,6 +133,13 @@ export const SITUATION_INFO: Record<Situation, SituationInfo> = {
         label: { ar: "أيام إجازة خدتها السنة دي", en: "Leave days taken this year" },
         defaultValue: "6",
       },
+      {
+        id: "age",
+        type: "number",
+        label: { ar: "سنك", en: "Your age" },
+        hint: { ar: "فوق ٥٠ سنة الإجازة بتبقى ٣٠ يوم", en: "Over 50, leave rises to 30 days" },
+        defaultValue: "35",
+      },
     ],
     suggestions: [
       { ar: "ينفع أصرف الإجازة فلوس؟", en: "Can I cash out unused leave?" },
@@ -147,13 +154,8 @@ export const SITUATION_INFO: Record<Situation, SituationInfo> = {
       wage,
       { id: "dayHours", type: "number", label: { ar: "ساعات إضافية بالنهار", en: "Daytime overtime hours" }, hint: thisMonth, defaultValue: "10" },
       { id: "nightHours", type: "number", label: { ar: "ساعات إضافية بالليل", en: "Night overtime hours" }, hint: thisMonth, defaultValue: "4" },
-      {
-        id: "restHours",
-        type: "number",
-        label: { ar: "ساعات في يوم الراحة أو الأجازة الرسمية", en: "Hours on rest days or public holidays" },
-        hint: thisMonth,
-        defaultValue: "8",
-      },
+      { id: "restDays", type: "number", label: { ar: "أيام اشتغلتها في يوم الراحة الأسبوعية", en: "Weekly rest days worked" }, hint: thisMonth, defaultValue: "1" },
+      { id: "holidayDays", type: "number", label: { ar: "أيام اشتغلتها في عيد أو عطلة رسمية", en: "Public holidays worked" }, hint: thisMonth, defaultValue: "0" },
     ],
     suggestions: [
       { ar: "يقدر يجبرني على ساعات إضافية؟", en: "Can they force me to work overtime?" },

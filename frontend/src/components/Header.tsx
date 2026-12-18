@@ -1,7 +1,7 @@
 import { useI18n } from "../i18n/context";
 import { Logo } from "./icons";
 
-export type Tab = "calc" | "compare";
+export type Tab = "calc" | "compare" | "search";
 
 export function Header({ tab }: { tab: Tab }) {
   const { t, lang, setLang } = useI18n();
@@ -33,6 +33,9 @@ export function Header({ tab }: { tab: Tab }) {
           </a>
           <a href="#compare" aria-current={tab === "compare" ? "page" : undefined}>
             {t("tabCmp")}
+          </a>
+          <a href="#search" aria-current={tab === "search" ? "page" : undefined}>
+            {t("tabSearch")}
           </a>
         </nav>
       </div>

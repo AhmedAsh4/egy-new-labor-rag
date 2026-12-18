@@ -16,7 +16,18 @@ def test_fixed_term_employer_one_month_per_year():
     r = end_of_service(6000, 4, "fixed_term_employer")
     assert r.amount == D("24000.00")
     assert r.articles == ["154"]
-    assert {"art154-scope", "partial-years", "wage-basis"} <= ids(r)
+    assert {"art154-scope", "wage-basis"} <= ids(r)
+    assert "partial-years" not in ids(r)  # whole years: no assumption needed
+
+
+def test_partial_years_count_pro_rata():
+    r = end_of_service(6000, 4, "fixed_term_employer", service_months=6)
+    assert r.amount == D("27000.00")
+    assert "partial-years" in ids(r)
+    assert "pro rata" in r.steps[0].en and "افتراض" in r.steps[0].ar
+    assert end_of_service(6000, D("4.5"), "unlawful_dismissal").amount == D("54000.00")
+    eco = end_of_service(1000, 7, "economic", service_months=3)  # 5 + 2.25 years
+    assert eco.amount == D("8375.00")
 
 
 def test_unlawful_dismissal_is_a_two_month_minimum():
@@ -76,11 +87,20 @@ def test_longer_agreed_notice_and_no_shorter():
         notice(1000, "employer", agreed_notice_months=2)
 
 
-def test_worker_leaving_early_is_a_todo_not_a_number():
+def test_worker_leaving_early_may_owe_the_unserved_notice():
     r = notice(1000, "worker", notice_served_months=1)
-    assert r.amount == D("0.00")
+    assert r.amount == D("0.00")  # nothing owed to the worker
+    assert r.extra["owed_by_worker"] == D("2000.00")
     assert "worker-short-notice" in ids(r)
-    assert "worker-short-notice" not in ids(notice(1000, "worker", notice_served_months=3))
+    assert OPEN_QUESTIONS["worker-short-notice"].kind == "assumption"
+    served = notice(1000, "worker", notice_served_months=3)
+    assert served.extra["owed_by_worker"] == 0 and "worker-short-notice" not in ids(served)
+
+
+def test_waived_notice_means_the_worker_owes_nothing():
+    r = notice(1000, "worker", notice_served_months=0, employer_waived=True)
+    assert r.extra["owed_by_worker"] == 0 and "worker-short-notice" not in ids(r)
+    assert "161" in r.articles
 
 
 # --- annual leave -------------------------------------------------------------
@@ -91,10 +111,14 @@ def test_leave_under_six_months_is_zero():
     assert r.amount == D("0.00") and r.extra["entitlement_days"] == 0
 
 
-def test_leave_six_to_twelve_months_is_left_open():
-    r = annual_leave(D("0.8"), 30, daily_wage=100)
-    assert r.amount is None and r.extra["entitlement_days"] is None
-    assert "leave-first-year" in ids(r)
+def test_leave_six_to_twelve_months_is_pro_rata_of_fifteen():
+    r = annual_leave(D("0.75"), 30, daily_wage=100)  # 9 months
+    assert r.extra["entitlement_days"] == D("11.25")
+    assert r.amount == D("1125.00")
+    assert "leave-first-year" in ids(r) and "leave-year" not in ids(r)
+    assert annual_leave(D("0.5"), 30).extra["entitlement_days"] == D("7.50")
+    # disability or age do not change the under-one-year rule
+    assert annual_leave(D("0.5"), 55, disability=True).extra["entitlement_days"] == D("7.50")
 
 
 @pytest.mark.parametrize(
@@ -138,7 +162,18 @@ def test_overtime_day_and_night_rates():
     r = overtime(hourly_wage=40, day_hours=10, night_hours=4)
     assert [s.amount for s in r.steps] == [D("540.00"), D("272.00")]
     assert r.amount == D("812.00") and r.is_minimum
+    assert "hourly-wage" not in ids(r)  # given directly: no assumption
+
+
+def test_hourly_wage_from_monthly_is_an_assumption():
+    r = overtime(monthly_wage=9600, day_hours=10)  # 9600 / 30 / 8 = 40
+    assert r.steps[0].articles == ("2", "117") and "assumption" in r.steps[0].en
+    assert r.amount == D("540.00")
     assert "hourly-wage" in ids(r)
+    rest = overtime(monthly_wage=9000, rest_days_worked=1)  # daily = 300
+    assert rest.amount == D("300.00")
+    with pytest.raises(ValueError):
+        overtime(day_hours=1)
 
 
 def test_rest_day_and_holiday_work():
@@ -159,4 +194,15 @@ def test_daily_wage_helper_uses_thirty_days():
 
 def test_every_open_question_cites_an_article():
     for q in OPEN_QUESTIONS.values():
-        assert q.articles and q.kind in {"todo", "check"} and q.question
+        assert q.articles and q.kind in {"assumption", "check"} and q.question
+        if q.kind == "assumption":
+            assert q.question.startswith("ASSUMPTION")
+
+
+def test_no_todos_left():
+    assert {q.id for q in OPEN_QUESTIONS.values() if q.kind == "assumption"} == {
+        "hourly-wage",
+        "partial-years",
+        "leave-first-year",
+        "worker-short-notice",
+    }
