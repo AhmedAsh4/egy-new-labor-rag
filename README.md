@@ -6,10 +6,74 @@ A Retrieval-Augmented Generation (RAG) system for answering questions about the 
 > figures may be wrong, and some calculations rest on stated assumptions where the law is silent (see
 > [Calculation tools](#-calculation-tools)). For a real problem, ask a lawyer or the labour office.
 
+## 📊 Evaluation
+
+How well does it find the right article, and does it stay honest when the law has no answer?
+All numbers come from scripts in this repo on **54 questions about Law 14/2025**: 30 in formal
+Arabic, 12 in Egyptian dialect and 12 in English, each tagged with the article(s) that answer
+it, plus 8 questions the labour law does not answer ([`eval/questions.json`](eval/questions.json)).
+The gold labels are a **draft** written from the article texts and still need a human review.
+
+### Retrieval (`python -m scripts.eval_retrieval`)
+
+| System | Recall@5 | Recall@10 | MRR | R@5 formal | R@5 dialect | R@5 English |
+|---|---|---|---|---|---|---|
+| BM25 keyword search | **0.69** | 0.70 | 0.57 | 0.97 | 0.67 | 0.00 |
+| BM25 + LLM query rewrite | pending: needs an LLM key | | | | | |
+| Dense, multilingual-e5-small (browser) | pending: vectors not built yet | | | | | |
+| Hybrid BM25 + e5, RRF (browser) | pending: vectors not built yet | | | | | |
+| Dense, bge-m3 (agent) | pending: needs Cloudflare keys | | | | | |
+| Hybrid BM25 + bge-m3, RRF (agent) | pending: needs Cloudflare keys | | | | | |
+
+Recall@k is the share of gold articles in the top k; MRR is 1 / rank of the first gold article
+(top 10). Keyword search is near perfect when the question uses the law's own words (0.97) and
+useless in English (0.00): there is no word overlap. That gap is why the project has dense
+search (multilingual embeddings match meaning across languages), RRF to keep BM25's precision
+on exact terms, and an optional rewrite of dialect and English questions into formal Arabic.
+
+### Abstention
+
+`search_law` refuses to return evidence when its best match is too weak, and the agent then
+says the law doesn't seem to cover the question instead of guessing (`src/abstain.py`). The
+signal is keyword coverage: the idf-weighted share of the query's terms found in the top
+article. On formal-Arabic search queries (the agent is told to search in formal Arabic) the
+threshold of **0.37** keeps 97% of the 30 answerable questions but rejects only **2 of 8**
+unanswerable ones. Questions on tax, nationality or driving licences share generic legal words
+("إجراءات", "شروط", "تجديد") with the labour law, so word overlap alone can't tell them apart.
+The gate therefore only catches clearly off-topic searches; the prompt still tells the model to
+say when the results don't cover the question, and the answer eval measures both. The dense
+threshold is a placeholder until the vectors exist. The threshold is provisional.
+
+### Answers (`GROQ_API_KEY=... python -m scripts.eval_answers`)
+
+| Metric | Value |
+|---|---|
+| Cited articles that exist | pending: needs an LLM key |
+| Citations whose article supports the claim (LLM judge) | pending |
+| Answerable: cites a gold article / wrongly declined | pending |
+| Unanswerable: declined | pending |
+
+The answer eval runs the real agent on 18 answerable questions and the 8 unanswerable ones;
+the same model then judges, claim by claim, whether each cited article supports the sentence
+that cites it. Its scoring is tested offline with scripted models (`tests/test_answer_eval.py`).
+
+**To fill the pending rows** (on a PC or Colab, with the keys in `.env`):
+
+```bash
+pip install -r requirements-embed.txt
+python -m scripts.build_dense_index          # browser vectors, then commit frontend/public/search-dense.json
+python -m scripts.eval_retrieval             # BM25, +rewrite, e5 and bge-m3 rows as keys allow
+python -m scripts.eval_answers               # needs GROQ_API_KEY
+```
+
+Results are written to `eval/results/` (JSON per question plus a Markdown table).
+
 ## 🌟 Features
 
 - **Search without keys**: BM25 keyword search over both laws, built at build time into a static file and run in the browser (and by the agent), no model or API key needed
-- **Semantic search (optional)**: bge-m3 embeddings (Cloudflare Workers AI) and a small NumPy vector index, used by the agent when Cloudflare keys are set
+- **Hybrid search**: BM25 fused with dense similarity by reciprocal rank fusion (bge-m3 for the agent, multilingual-e5-small in the browser), with long articles split into sub-chunks for the 512-token embedder
+- **Measured, not assumed**: a retrieval eval (recall@k, MRR) and an answer eval (citation accuracy, abstention), see [Evaluation](#-evaluation)
+- **Abstains when the law is silent**: weak search matches return no evidence, and the agent says so instead of guessing
 - **Calculation tools**: end-of-service amounts, annual leave, notice and overtime under Law 14/2025, each with step-by-step working and article citations (`src/calculators/`)
 - **Smart Answer Generation**: Powered by compatible language models for accurate, citation-backed responses
 - **Bilingual Support**: Handles both Arabic and English queries seamlessly
@@ -24,7 +88,12 @@ egy-new-labor-rag/
 ├── src/
 │   ├── app.py              # Streamlit frontend
 │   ├── api.py              # FastAPI backend
-│   ├── rag.py              # Retrieval over both laws
+│   ├── rag.py              # Retrieval over both laws (lexical / semantic / hybrid)
+│   ├── hybrid.py           # RRF fusion and the browser's int8 dense index
+│   ├── chunking.py         # Sub-chunks for articles over the embedder's limit
+│   ├── abstain.py          # Retrieval confidence and the abstention threshold
+│   ├── query_rewrite.py    # Optional dialect/English -> formal Arabic rewrite
+│   ├── answer_eval.py      # Citation-accuracy scoring for the answer eval
 │   ├── llm.py              # OpenAI-compatible chat model settings (Groq default)
 │   ├── mapping.py          # Old/new article mapping (bge-m3 + LLM check)
 │   ├── agent/              # LangGraph agent: tools, graph, citation check
@@ -239,7 +308,9 @@ rankers like rises to the top, and a strong hit from either one still counts.
 
 `SEARCH_BACKEND=auto|hybrid|semantic|lexical` picks the agent's backend. `auto`
 is hybrid when `index.npz` exists and Cloudflare keys are set, else lexical. In
-hybrid mode a query that fails to embed falls back to BM25.
+hybrid mode a query that fails to embed falls back to BM25. With `QUERY_REWRITE=1`
+and an LLM key, dialect and English questions are rewritten into formal Arabic
+for BM25 (dense search keeps the original); any failure searches the raw query.
 
 **Keyword index.** `python -m scripts.build_search_index` turns the chunks of
 both laws into `frontend/public/search-index.json` (about 850 KB, 180 KB gzipped).
@@ -255,6 +326,10 @@ pip install -r requirements-embed.txt          # sentence-transformers
 python -m scripts.build_dense_index --check    # writes frontend/public/search-dense.json
 git add frontend/public/search-dense.json
 ```
+
+Articles longer than e5's 512-token window (a few dozen of 576 by a rough count; art. 1 runs past 1,200
+words) are split into overlapping sub-chunks that keep the parent's id; search
+scores an article by its best sub-chunk, so results and citations stay per article.
 
 Until that file exists the Search tab is keyword-only and shows no toggle. Once
 it exists, a "search by meaning" switch appears. Turning it on loads

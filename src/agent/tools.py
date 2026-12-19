@@ -41,9 +41,21 @@ def make_tools(rag: LaborRAG, mapping: Mapping | None = None) -> list[Structured
         """Search the text of Labour Law 14/2025 (default) or the old Law 12/2003 and return the most relevant articles. Write the query in formal Arabic legal terms (e.g. "الإجازة السنوية", "مهلة الإخطار", "الأجر الإضافي"), not dialect or English: the search may be keyword-based."""
         if law not in rag.laws:
             return _dump({"error": f"Law {law} is not loaded yet.", "article_ids": []})
-        hits = rag.retrieve(query, k=max(1, min(k, 8)), law=law)
+        hits, signals = rag.retrieve_with_signals(query, k=max(1, min(k, 8)), law=law)
+        if signals.abstain:
+            # Too weak a match to build an answer on (src/abstain.py): no evidence to cite.
+            return _dump(
+                {
+                    "results": [],
+                    "article_ids": [],
+                    "abstained": True,
+                    "confidence": round(signals.keyword, 3),
+                    "message": "No article of this law matches the search closely enough. Try other formal Arabic terms, or tell the user the law does not seem to cover this.",
+                }
+            )
         return _dump(
             {
+                "confidence": round(signals.keyword, 3),
                 "results": [
                     {
                         "id": h.article.id,

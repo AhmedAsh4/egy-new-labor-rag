@@ -27,14 +27,17 @@ export interface DenseData {
   dimensions: number;
   ids: string[];
   laws: string[];
+  /** Article of each row when long articles are split into sub-chunks (default: the row id). */
+  parents?: string[];
   /** Base64 int8, ids.length × dimensions, row-major. */
   vectors: string;
 }
 
 export interface DenseIndex {
-  meta: Omit<DenseData, "ids" | "laws" | "vectors">;
+  meta: Omit<DenseData, "ids" | "laws" | "vectors" | "parents">;
   ids: string[];
   laws: string[];
+  parents: string[];
   vectors: Int8Array;
   norms: Float64Array;
   dimensions: number;
@@ -66,30 +69,35 @@ export function parseDense(d: DenseData): DenseIndex {
     for (let j = 0; j < d.dimensions; j++) s += vectors[r * d.dimensions + j] ** 2;
     norms[r] = Math.sqrt(s);
   }
-  const { ids, laws, vectors: _v, ...meta } = d;
+  const { ids, laws, vectors: _v, parents, ...meta } = d;
   void _v;
-  return { meta, ids, laws, vectors, norms, dimensions: d.dimensions };
+  if (parents && parents.length !== ids.length) throw new Error("dense index: parents do not match ids");
+  return { meta, ids, laws, parents: parents ?? ids, vectors, norms, dimensions: d.dimensions };
 }
 
-/** Cosine ranking of the stored rows; ties go to the earlier row. */
+/** Articles ranked by their best row's cosine (sub-chunks dedupe to their article); ties go to the earlier first row. */
 export function denseSearch(dense: DenseIndex, query: ArrayLike<number>, k = DEPTH, law: string | null = null): { id: string; score: number }[] {
   if (query.length !== dense.dimensions) throw new Error(`Query has ${query.length} dimensions, index has ${dense.dimensions}`);
   let qn = 0;
   for (let j = 0; j < query.length; j++) qn += query[j] * query[j];
   qn = Math.sqrt(qn);
   if (qn === 0) return [];
-  const rows: [number, number][] = [];
+  const best = new Map<string, [number, number]>(); // parent -> [first row, best score]
   for (let r = 0; r < dense.ids.length; r++) {
     if (law !== null && dense.laws[r] !== law) continue;
     let dot = 0;
     const base = r * dense.dimensions;
     for (let j = 0; j < dense.dimensions; j++) dot += dense.vectors[base + j] * query[j];
-    rows.push([r, dense.norms[r] ? dot / (qn * dense.norms[r]) : 0]);
+    const score = dense.norms[r] ? dot / (qn * dense.norms[r]) : 0;
+    const p = dense.parents[r];
+    const cur = best.get(p);
+    if (!cur) best.set(p, [r, score]);
+    else if (score > cur[1]) cur[1] = score;
   }
-  return rows
+  return [...best.values()]
     .sort(byScore)
     .slice(0, k)
-    .map(([r, score]) => ({ id: dense.ids[r], score }));
+    .map(([r, score]) => ({ id: dense.parents[r], score }));
 }
 
 const positions = new WeakMap<SearchIndexData, Map<string, number>>();

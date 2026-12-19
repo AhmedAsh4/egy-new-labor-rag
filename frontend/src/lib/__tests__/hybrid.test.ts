@@ -22,7 +22,8 @@ describe("hybrid search (BM25 + dense, RRF)", () => {
   });
 
   it("decodes the int8 vectors", () => {
-    expect(dense.ids.length).toBe(index.docs.length);
+    expect(new Set(dense.parents).size).toBe(index.docs.length);
+    expect(dense.ids.length).toBeGreaterThan(index.docs.length); // long articles are split
     expect(dense.vectors.length).toBe(dense.ids.length * dense.dimensions);
     expect(Math.max(...Array.from(dense.vectors, Math.abs))).toBe(127);
   });
@@ -34,6 +35,14 @@ describe("hybrid search (BM25 + dense, RRF)", () => {
       expect(hits.map((h) => h.doc.id), c.query).toEqual(c.hybrid.map(([id]) => id));
       hits.forEach((h, i) => expect(h.score).toBeCloseTo(c.hybrid[i][1], 11));
       if (c.law) expect(hits.every((h) => h.doc.law === c.law)).toBe(true);
+    }
+  });
+
+  it("dedupes sub-chunks back to their article", () => {
+    for (const c of cases.queries) {
+      const ids = denseSearch(dense, c.vector, 50, c.law).map((h) => h.id);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(ids.some((id) => id.includes("#"))).toBe(false);
     }
   });
 

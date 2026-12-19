@@ -12,8 +12,12 @@ The browser embeds queries with the ONNX copy of the same model
 document and query vectors share one space. E5 expects the prefixes
 "passage: " and "query: "; both sides add them.
 
-Vectors are stored as int8, each row scaled so its largest component is ±127: 576 × 384 bytes, about
-300 KB as base64 JSON (~250 KB gzipped). Rebuild after the chunks change: the
+Articles longer than the model's 512-token window are split into overlapping
+sub-chunks (src/chunking.py, counted with the model's own tokenizer); each row
+records its parent article and search dedupes back to it.
+
+Vectors are stored as int8, each row scaled so its largest component is ±127: one row of 384 bytes per
+article or sub-chunk, roughly 300-350 KB as base64 JSON. Rebuild after the chunks change: the
 file records the search index's fingerprint and the browser ignores a stale one.
 """
 
@@ -25,6 +29,7 @@ from pathlib import Path
 
 from scripts.build_index import existing, load_all
 from scripts.build_search_index import CASE_QUERIES
+from src.chunking import OVERLAP_TOKENS, split_all
 from src.hybrid import DenseIndex, quantize
 from src.lexical import document_text
 from src.rag import DEFAULT_CHUNKS
@@ -45,6 +50,7 @@ def main() -> None:
     p.add_argument("--model", default=MODEL)
     p.add_argument("--browser-model", default=BROWSER_MODEL, help="Transformers.js id of the same model, for query embedding")
     p.add_argument("--batch-size", default=16, type=int)
+    p.add_argument("--overlap", default=OVERLAP_TOKENS, type=int, help="tokens shared by consecutive sub-chunks")
     p.add_argument("--check", action="store_true", help="print the top hits for the test queries")
     args = p.parse_args()
 
@@ -55,11 +61,20 @@ def main() -> None:
 
     articles = load_all(existing([ROOT / c for c in DEFAULT_CHUNKS]))
     model = SentenceTransformer(args.model)
-    texts = [DOC_PREFIX + a.embedding_text for a in articles]
+    tok = model.tokenizer
+
+    def count(text: str) -> int:
+        return len(tok(text, add_special_tokens=False)["input_ids"])
+
+    # keep 2 tokens for <s> and </s>
+    chunks = split_all(articles, count, max_tokens=model.max_seq_length - 2, overlap=args.overlap, prefix=DOC_PREFIX)
+    split = len({c.parent for c in chunks if c.id != c.parent})
+    print(f"{len(articles)} articles -> {len(chunks)} rows ({split} long articles split)")
+    texts = [DOC_PREFIX + c.text for c in chunks]
     vectors = model.encode(texts, batch_size=args.batch_size, normalize_embeddings=True, show_progress_bar=True)
     index = DenseIndex(
-        [a.id for a in articles],
-        [a.law for a in articles],
+        [c.id for c in chunks],
+        [c.law for c in chunks],
         quantize(vectors),
         {
             "model": args.model,
@@ -68,10 +83,12 @@ def main() -> None:
             "doc_prefix": DOC_PREFIX,
             # Same fingerprint as search-index.json: both must come from the same chunks.
             "fingerprint": corpus_fingerprint([document_text(a) for a in articles]),
+            "max_tokens": model.max_seq_length,
         },
+        [c.parent for c in chunks],
     )
     args.out.write_text(json.dumps(index.to_dict(), separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"Wrote {len(articles)} × {index.dimensions} vectors ({args.out.stat().st_size / 1024:.0f} KB) to {args.out}")
+    print(f"Wrote {len(chunks)} × {index.dimensions} vectors ({args.out.stat().st_size / 1024:.0f} KB) to {args.out}")
 
     if args.check:
         for q, law in CASE_QUERIES:
