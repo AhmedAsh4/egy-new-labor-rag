@@ -70,6 +70,28 @@ def normalize_search(text: str) -> str:
 
 
 STOPWORDS = frozenset(normalize_search(w) for w in _STOPWORDS_RAW)
+# Particles that take an attached pronoun (فيها, منه, عليه, كلها, غيره, انها): those forms are function words too.
+PRONOUN_HOSTS = frozenset(normalize_search(w) for w in "في من عن على الى مع كل غير بين ان كان عند بعد قبل لدى".split())
+PRONOUN_SUFFIXES = ("هما", "هم", "هن", "ها", "ه")
+
+
+def is_stopword(token: str) -> bool:
+    """A stopword, possibly with a leading و/ف and, after a particle, an attached pronoun.
+
+    Checked on the word itself, never on its stem: stems of content words can
+    equal a stopword (هيئة -> هييه -> هي, مائة -> مايه -> ما, الفئات -> في).
+    """
+    if token in STOPWORDS:
+        return True
+    if len(token) >= 3 and token[0] in "وف" and token[1:] in STOPWORDS:
+        return True
+    for t in (token, token[1:] if len(token) >= 4 and token[0] in "وف" else None):
+        if t is None:
+            continue
+        for p in PRONOUN_SUFFIXES:
+            if t.endswith(p) and t[: -len(p)] in PRONOUN_HOSTS:
+                return True
+    return False
 
 
 def stem(token: str) -> str:
@@ -90,10 +112,10 @@ def stem(token: str) -> str:
 def tokenize(text: str) -> list[str]:
     out = []
     for tok in _TOKEN.findall(normalize_search(text)):
-        if tok in STOPWORDS:
+        if is_stopword(tok):
             continue
         s = stem(tok)
-        if s and s not in STOPWORDS:
+        if s:
             out.append(s)
     return out
 
