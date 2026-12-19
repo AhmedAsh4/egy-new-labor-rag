@@ -25,7 +25,7 @@ from typing import Callable
 
 from src.corpus import LAW_ID, Article, load_chunks
 from src.embeddings import CloudflareEmbedder, Embedder, EmbeddingError
-from src.abstain import confidence
+from src.abstain import Signals, confidence
 from src.hybrid import DEPTH, fuse
 from src.lexical import LexicalIndex
 from src.vector_index import VectorIndex, corpus_fingerprint
@@ -46,20 +46,6 @@ class IndexNotReady(RuntimeError):
 class Retrieved:
     article: Article
     score: float
-
-
-@dataclass
-class Signals:
-    """How well the best hit matches, for the abstention gate (src/abstain.py)."""
-
-    keyword: float  # idf-weighted share of query terms in the top BM25 article
-    dense: float | None = None  # top cosine similarity, when dense search ran
-
-    @property
-    def abstain(self) -> bool:
-        from src.abstain import should_abstain
-
-        return should_abstain(self.keyword, self.dense)
 
 
 class LaborRAG:

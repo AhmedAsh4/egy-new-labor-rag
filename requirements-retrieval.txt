@@ -1,0 +1,7 @@
+# The retrieval service only (src/retrieval_service.py): BM25 + e5-small on ONNX Runtime, no PyTorch.
+fastapi==0.115.5
+uvicorn==0.32.1
+numpy==1.26.4
+pydantic==2.13.5
+onnxruntime==1.20.1
+tokenizers==0.23.3

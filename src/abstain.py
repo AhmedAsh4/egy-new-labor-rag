@@ -24,12 +24,17 @@ the dense vectors are built and the eval reruns.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from src.lexical import LexicalIndex, tokenize
 
 # Tuned by scripts/eval_retrieval.py (eval set v1, draft labels): provisional.
 KEYWORD_THRESHOLD = 0.37
-# Placeholder until dense vectors exist and the eval is rerun with them.
-DENSE_THRESHOLD = 0.80
+# e5-small top cosines cluster in 0.75-0.91 and barely separate the classes (eval set v1, measured
+# with the 8-bit ONNX model): unanswerable formal queries reach 0.867, formal answerable ones start
+# at 0.853. So only a very strong semantic match (>= 0.87) overrides weak keyword coverage; below
+# it the keyword cut decides. Provisional, like the keyword threshold.
+DENSE_THRESHOLD = 0.87
 
 
 def confidence(lexical: LexicalIndex, query: str, law: str | None = None) -> float:
@@ -59,6 +64,18 @@ def should_abstain(keyword_conf: float, dense_top: float | None = None) -> bool:
 
 
 MIN_KEPT = 0.95
+
+
+@dataclass
+class Signals:
+    """How well the best hit matches, for the abstention gate."""
+
+    keyword: float  # idf-weighted share of query terms in the top BM25 article
+    dense: float | None = None  # top cosine similarity, when dense search ran
+
+    @property
+    def abstain(self) -> bool:
+        return should_abstain(self.keyword, self.dense)
 
 
 def tune_threshold(answerable: list[float], unanswerable: list[float], min_kept: float = MIN_KEPT) -> dict:

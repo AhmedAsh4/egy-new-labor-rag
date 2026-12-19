@@ -16,3 +16,4 @@ data/files/article_map.json
 data/files/*.llm_cache.json
 data/files/labor law.pdf
 data/extract_text_from_pdf.py
+secrets

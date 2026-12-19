@@ -22,6 +22,8 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
+from src.llm import api_key_from_env  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
 QUESTIONS = ROOT / "eval/questions.json"
 RESULTS = ROOT / "eval/results"
@@ -52,7 +54,7 @@ def main() -> None:
     p.add_argument("--out", default=RESULTS, type=Path)
     args = p.parse_args()
 
-    if not (os.environ.get("LLM_API_KEY") or os.environ.get("GROQ_API_KEY")):
+    if not api_key_from_env():
         print("Skipped: the answer eval runs the real agent and an LLM judge. Set GROQ_API_KEY (or LLM_API_KEY) and rerun.")
         sys.exit(0)
 

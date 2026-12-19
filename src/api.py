@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, field_validator
 
-from src.llm import LLMNotConfigured, make_chat_model
+from src.llm import LLMNotConfigured, api_key_from_env, make_chat_model
 from src.mapping import Mapping
 from src.rag import IndexNotReady, LaborRAG
 
@@ -88,7 +88,12 @@ def create_app(
     if rag is None:
         from src.query_rewrite import rewriter_from_env
 
-        rag = LaborRAG(rewriter=rewriter_from_env())
+        if os.environ.get("RETRIEVAL_URL"):  # the Compose stack: search runs in the retrieval container
+            from src.remote_rag import RemoteRAG
+
+            rag = RemoteRAG(os.environ["RETRIEVAL_URL"], rewriter=rewriter_from_env())
+        else:
+            rag = LaborRAG(rewriter=rewriter_from_env())
     mapping = mapping if mapping is not None else load_mapping()
     tools = make_tools(rag, mapping)
     state: dict[str, Any] = {}
@@ -140,7 +145,7 @@ def create_app(
             "search": rag.backend,
             "laws": rag.laws,
             "mapping_ready": mapping is not None,
-            "llm_configured": bool(os.environ.get("LLM_API_KEY") or os.environ.get("GROQ_API_KEY")),
+            "llm_configured": bool(api_key_from_env()),
         }
 
     return app

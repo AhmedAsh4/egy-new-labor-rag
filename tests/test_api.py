@@ -127,3 +127,17 @@ def test_cors_allows_the_site_and_dev_servers_only(rag, monkeypatch):
         assert r.headers.get("access-control-allow-origin") == origin
     r = c.options("/ask", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "POST"})
     assert "access-control-allow-origin" not in r.headers
+
+
+def test_llm_key_from_compose_secret_file(tmp_path, monkeypatch):
+    from src.llm import LLMSettings, api_key_from_env
+
+    for name in ("LLM_API_KEY", "GROQ_API_KEY", "LLM_API_KEY_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    secret = tmp_path / "groq_api_key"
+    secret.write_text("gsk_test\n")
+    monkeypatch.setenv("GROQ_API_KEY_FILE", str(secret))
+    assert api_key_from_env() == "gsk_test"
+    assert LLMSettings.from_env().api_key == "gsk_test"
+    monkeypatch.setenv("GROQ_API_KEY", "from-env")
+    assert api_key_from_env() == "from-env"  # an explicit variable wins
