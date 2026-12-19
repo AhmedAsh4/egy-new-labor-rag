@@ -9,7 +9,9 @@ needs is present, and the report says why a row was skipped:
 * bm25                 always (no model, no key)
 * bm25+rewrite         LLM key set (LLM_API_KEY or GROQ_API_KEY): dialect/English
                        questions are rewritten into formal Arabic first
-* dense-e5, hybrid-e5  frontend/public/search-dense.json and sentence-transformers
+* dense-e5, hybrid-e5  frontend/public/search-dense.json (or DENSE_FILE) and a query model:
+                       the ONNX export in E5_MODEL_DIR (as the retrieval service), else
+                       sentence-transformers
                        (pip install -r requirements-embed.txt); the browser's setup
 * dense-bge-m3, hybrid-bge-m3
                        data/files/index.npz and Cloudflare keys; the agent's setup
@@ -31,6 +33,7 @@ from pathlib import Path
 from typing import Callable
 
 from scripts.build_index import existing, load_all
+from src.llm import api_key_from_env
 from src.abstain import confidence, tune_threshold
 from src.hybrid import DEPTH, DenseIndex, fuse
 from src.lexical import LexicalIndex
@@ -39,7 +42,7 @@ from src.rag import DEFAULT_CHUNKS, DEFAULT_INDEX
 ROOT = Path(__file__).resolve().parent.parent
 QUESTIONS = ROOT / "eval/questions.json"
 RESULTS = ROOT / "eval/results"
-DENSE_FILE = ROOT / "frontend/public/search-dense.json"
+DENSE_FILE = Path(os.environ.get("DENSE_FILE") or ROOT / "frontend/public/search-dense.json")
 LAW = "14/2025"
 KS = (5, 10)
 
@@ -96,13 +99,29 @@ def _hybrid(bm25: Search, dense: Search, order: dict[str, int]) -> Search:
     return lambda q: [i for i, _ in fuse(bm25(q), dense(q), DEPTH, order=order)]
 
 
+def _e5_query_embedder(meta: dict):
+    """A query -> vector function, or the reason there is none."""
+    prefix = meta.get("query_prefix", "query: ")
+    if os.environ.get("E5_MODEL_DIR"):
+        from src.onnx_embedder import OnnxE5Embedder
+
+        model = OnnxE5Embedder(os.environ["E5_MODEL_DIR"], prefix=prefix)
+        return lambda q: model.embed([q])[0]
+    try:
+        from sentence_transformers import SentenceTransformer
+    except ImportError:
+        return "no query model (set E5_MODEL_DIR, or pip install -r requirements-embed.txt)"
+    st = SentenceTransformer(meta["model"])
+    return lambda q: st.encode([prefix + q], normalize_embeddings=True)[0]
+
+
 def build_systems(lexical: LexicalIndex) -> list[System]:
     systems = [System("bm25", _bm25(lexical))]
     order = lexical.position
 
     from src.query_rewrite import QueryRewriter
 
-    if os.environ.get("LLM_API_KEY") or os.environ.get("GROQ_API_KEY"):
+    if api_key_from_env():
         from src.llm import make_chat_model
 
         rw = QueryRewriter(make_chat_model())
@@ -115,21 +134,16 @@ def build_systems(lexical: LexicalIndex) -> list[System]:
         reason = "no frontend/public/search-dense.json (run python -m scripts.build_dense_index)"
         systems += [System("dense-e5", None, reason), System("hybrid-e5", None, reason)]
     else:
-        try:
-            from sentence_transformers import SentenceTransformer
-        except ImportError:
-            reason = "sentence-transformers not installed (pip install -r requirements-embed.txt)"
-            systems += [System("dense-e5", None, reason), System("hybrid-e5", None, reason)]
+        dense = DenseIndex.load(DENSE_FILE)
+        embed_query = _e5_query_embedder(dense.meta)
+        if isinstance(embed_query, str):
+            systems += [System("dense-e5", None, embed_query), System("hybrid-e5", None, embed_query)]
         else:
-            dense = DenseIndex.load(DENSE_FILE)
-            model = SentenceTransformer(dense.meta["model"])
-            prefix = dense.meta.get("query_prefix", "query: ")
             cache: dict[str, list[str]] = {}
 
             def e5(q: str) -> list[str]:
                 if q not in cache:
-                    v = model.encode([prefix + q], normalize_embeddings=True)[0]
-                    cache[q] = [h.id for h in dense.search(v, DEPTH, law=LAW)]
+                    cache[q] = [h.id for h in dense.search(embed_query(q), DEPTH, law=LAW)]
                 return cache[q]
 
             systems += [System("dense-e5", e5), System("hybrid-e5", _hybrid(systems[0].search, e5, order))]

@@ -1,0 +1,263 @@
+# Egyptian labour-law assistant: four services behind one gateway (DEPLOY.md has the exact commands).
+#
+#   gateway    Traefik: routes by the labels below. Pick one profile:
+#                --profile prod   HTTPS for $DOMAIN via Let's Encrypt (ports 80 + 443)
+#                --profile local  plain HTTP on localhost:8080 for development
+#   web        static front end (nginx)                                   /
+#   retrieval  BM25 + e5-small (ONNX) + RRF, POST /search                 /retrieval/*
+#   agent      LangGraph + Groq, POST /ask; searches via retrieval        /api/*
+#
+#   docker compose --profile local up -d --build
+#   docker compose --profile prod  up -d --build
+#
+# One-shot jobs (never long-running):
+#   docker compose --profile jobs run --rm model-fetch   # e5 ONNX model -> models volume (~135 MB)
+#   docker compose --profile jobs run --rm dense-index   # article vectors -> frontend/public/search-dense.json
+#   docker compose --profile jobs run --rm indexer       # bge-m3 index.npz (Cloudflare keys)
+#   docker compose --profile jobs run --rm mapper        # article_map.json (LLM key, or --no-llm)
+#   docker compose --profile jobs run --rm eval          # eval/results/retrieval.{json,md}
+# Tests (offline: no network at all):
+#   docker compose --profile test run --rm tests
+#   docker compose --profile test run --rm web-test
+#
+# Memory: limits sum to ~800 MB so the four services fit a 1 GB VM with swap (DEPLOY.md has measurements).
+# Secrets: the Groq key is the file ./secrets/groq_api_key, mounted at /run/secrets/groq_api_key.
+# It is never in an image, an environment variable or `docker inspect`.
+
+name: labor-rag
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=16m"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "5m", max-file: "2" }
+
+x-gateway: &gateway
+  <<: *hardening
+  image: traefik:v3.6
+  volumes:
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+  networks: [edge]
+  mem_limit: 64m
+  memswap_limit: 128m
+  healthcheck:
+    test: ["CMD", "traefik", "healthcheck", "--ping"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+
+x-python: &python
+  <<: *hardening
+  build: &python-build
+    context: .
+    dockerfile: docker/python.Dockerfile
+    target: jobs
+  image: labor-rag/jobs:dev
+  restart: "no"
+  profiles: ["jobs"]
+  networks: [edge]
+  mem_limit: 1g
+
+services:
+  # ---- gateway (choose a profile) -------------------------------------------
+  gateway:
+    <<: *gateway
+    profiles: ["prod"]
+    command:
+      - --ping=true
+      - --log.level=WARN
+      - --accesslog=false
+      - --global.sendanonymoususage=false
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=labor-rag_edge
+      # "app" is the entry point every router below uses; here it is HTTPS.
+      - --entrypoints.http.address=:80
+      - --entrypoints.http.http.redirections.entrypoint.to=app
+      - --entrypoints.http.http.redirections.entrypoint.scheme=https
+      - --entrypoints.app.address=:443
+      - --entrypoints.app.http.tls.certresolver=le
+      - --certificatesresolvers.le.acme.email=${ACME_EMAIL:-}
+      - --certificatesresolvers.le.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.le.acme.httpchallenge.entrypoint=http
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - letsencrypt:/letsencrypt
+
+  gateway-local:
+    <<: *gateway
+    profiles: ["local"]
+    command:
+      - --ping=true
+      - --log.level=WARN
+      - --accesslog=false
+      - --global.sendanonymoususage=false
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --providers.docker.network=labor-rag_edge
+      - --entrypoints.app.address=:80
+    ports:
+      - "127.0.0.1:${LOCAL_PORT:-8080}:80"
+
+  # ---- web: static front end -------------------------------------------------
+  web:
+    <<: *hardening
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: serve
+      args:
+        VITE_API_URL: /api
+        VITE_RETRIEVAL_URL: /retrieval
+    image: labor-rag/web:dev
+    tmpfs: ["/tmp:size=16m"]   # nginx-unprivileged keeps its pid and caches in /tmp
+    networks: [edge]
+    mem_limit: 32m
+    memswap_limit: 64m
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.web.rule=Host(`${DOMAIN:-localhost}`)
+      - traefik.http.routers.web.entrypoints=app
+      - traefik.http.services.web.loadbalancer.server.port=8080
+
+  # ---- retrieval: BM25 + e5-small + RRF ---------------------------------------
+  retrieval:
+    <<: *hardening
+    build:
+      <<: *python-build
+      target: retrieval
+    image: labor-rag/retrieval:dev
+    environment:
+      ALLOWED_ORIGINS: https://${DOMAIN:-localhost},http://${DOMAIN:-localhost}
+      OMP_NUM_THREADS: "1"
+    volumes:
+      - models:/models:ro
+      - ./frontend/public:/app/frontend/public:ro   # search-dense.json from the dense-index job
+    networks: [edge, backend]
+    mem_limit: 448m      # measured: ~270 MB steady, 355 MB peak while loading the model
+    memswap_limit: 640m
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.retrieval.rule=Host(`${DOMAIN:-localhost}`) && PathPrefix(`/retrieval`)
+      - traefik.http.routers.retrieval.entrypoints=app
+      - traefik.http.routers.retrieval.middlewares=retrieval-strip,retrieval-limit
+      - traefik.http.middlewares.retrieval-strip.stripprefix.prefixes=/retrieval
+      - traefik.http.middlewares.retrieval-limit.ratelimit.average=10
+      - traefik.http.middlewares.retrieval-limit.ratelimit.burst=20
+      - traefik.http.services.retrieval.loadbalancer.server.port=8001
+
+  # ---- agent: LangGraph + Groq ------------------------------------------------
+  agent:
+    <<: *hardening
+    build:
+      <<: *python-build
+      target: agent
+    image: labor-rag/agent:dev
+    environment:
+      RETRIEVAL_URL: http://retrieval:8001
+      ALLOWED_ORIGINS: https://${DOMAIN:-localhost},http://${DOMAIN:-localhost}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      QUERY_REWRITE: ${QUERY_REWRITE:-0}
+    secrets: [groq_api_key]
+    volumes:
+      - ./data/files/article_map.json:/app/data/files/article_map.json:ro
+    networks: [edge, backend]   # edge: the gateway and api.groq.com; backend: retrieval
+    mem_limit: 256m      # measured: ~130 MB
+    memswap_limit: 384m
+    depends_on:
+      retrieval:
+        condition: service_healthy
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.agent.rule=Host(`${DOMAIN:-localhost}`) && PathPrefix(`/api`)
+      - traefik.http.routers.agent.entrypoints=app
+      - traefik.http.routers.agent.middlewares=agent-strip,agent-limit
+      - traefik.http.middlewares.agent-strip.stripprefix.prefixes=/api
+      # every question costs a Groq call: keep it low
+      - traefik.http.middlewares.agent-limit.ratelimit.average=1
+      - traefik.http.middlewares.agent-limit.ratelimit.period=6s
+      - traefik.http.middlewares.agent-limit.ratelimit.burst=5
+      - traefik.http.services.agent.loadbalancer.server.port=8000
+
+  # ---- one-shot jobs -----------------------------------------------------------
+  model-fetch:
+    <<: *python
+    command: ["python", "-m", "scripts.fetch_model"]
+    environment:
+      E5_SHA256_ONNX: ${E5_SHA256_ONNX:-}
+      E5_SHA256_TOKENIZER: ${E5_SHA256_TOKENIZER:-}
+    volumes:
+      - models:/models
+
+  dense-index:
+    <<: *python
+    # one text at a time, like queries: ~320 MB peak, ~30 s for 585 rows
+    command: ["python", "-m", "scripts.build_dense_index", "--onnx", "/models/multilingual-e5-small"]
+    volumes:
+      - models:/models:ro
+      - ./frontend/public:/app/frontend/public
+
+  indexer:
+    <<: *python
+    command: ["python", "-m", "scripts.build_index"]
+    env_file: [{ path: .env, required: false }]   # CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN
+    volumes:
+      - ./data/files:/app/data/files
+
+  mapper:
+    <<: *python
+    command: ["python", "-m", "scripts.map_articles"]
+    secrets: [groq_api_key]
+    volumes:
+      - ./data/files:/app/data/files
+
+  eval:
+    <<: *python
+    command: ["python", "-m", "scripts.eval_retrieval"]
+    environment:
+      DENSE_FILE: /app/frontend/public/search-dense.json
+    secrets: [groq_api_key]
+    volumes:
+      - models:/models:ro
+      - ./frontend/public:/app/frontend/public:ro
+      - ./eval/results:/app/eval/results
+
+  # ---- tests (no network) ----------------------------------------------------
+  tests:
+    build:
+      <<: *python-build
+      target: test
+    image: labor-rag/test:dev
+    network_mode: none
+    profiles: ["test"]
+
+  web-test:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: test
+    image: labor-rag/web:test
+    network_mode: none
+    profiles: ["test"]
+
+networks:
+  edge: {}
+  backend:
+    internal: true   # agent <-> retrieval only; no route out
+
+volumes:
+  models: {}
+  letsencrypt: {}
+
+secrets:
+  groq_api_key:
+    file: ./secrets/groq_api_key

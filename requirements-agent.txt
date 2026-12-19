@@ -1,0 +1,11 @@
+# The agent service only (src/api.py with RETRIEVAL_URL set): LangGraph + an OpenAI-compatible LLM (Groq).
+# Searching runs in the retrieval service, so no model and no onnxruntime here.
+fastapi==0.115.5
+uvicorn==0.32.1
+pydantic==2.13.5
+python-dotenv==1.0.1
+numpy==1.26.4
+requests==2.32.3
+langgraph==1.3.4
+langchain-core==1.9.5
+langchain-openai==1.8.10

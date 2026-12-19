@@ -93,7 +93,10 @@ Results are written to `eval/results/` (JSON per question plus a Markdown table)
 egy-new-labor-rag/
 ├── src/
 │   ├── app.py              # Streamlit frontend
-│   ├── api.py              # FastAPI backend
+│   ├── api.py              # FastAPI backend (the agent service)
+│   ├── retrieval_service.py # Retrieval service: BM25 + e5-small (ONNX) + RRF over HTTP
+│   ├── remote_rag.py       # The agent's client for the retrieval service (RETRIEVAL_URL)
+│   ├── onnx_embedder.py    # e5-small query/passage embeddings on ONNX Runtime, slim tokenizer
 │   ├── rag.py              # Retrieval over both laws (lexical / semantic / hybrid)
 │   ├── hybrid.py           # RRF fusion and the browser's int8 dense index
 │   ├── chunking.py         # Sub-chunks for articles over the embedder's limit
@@ -122,8 +125,12 @@ egy-new-labor-rag/
 │       ├── article_map.json # Old/new mapping (built by scripts/map_articles.py)
 │       └── labor law.txt   # Source legal text
 ├── docker/
-│   ├── Dockerfile
-│   └── docker-compose.yml
+│   ├── python.Dockerfile   # retrieval, agent, one-shot jobs, tests (multi-stage)
+│   ├── web.Dockerfile      # React build + nginx
+│   ├── nginx.conf          # serves the UI (Traefik routes /api and /retrieval)
+│   └── README.md           # what each Docker file is for
+├── compose.yaml            # gateway (Traefik) + web + retrieval + agent, jobs, tests
+├── DEPLOY.md               # exact commands: local stack and the 1 GB Oracle VM
 ├── requirements.txt
 ├── .gitignore
 └── README.md
@@ -197,11 +204,13 @@ python src/api.py
 ```
 API available at `http://localhost:8000`
 
-#### Option 3: Docker
+#### Option 3: Docker Compose (gateway + web + retrieval + agent)
 ```bash
-cd docker
-docker-compose up --build
+touch secrets/groq_api_key                      # or put your Groq key in it
+docker compose --profile local up -d --build    # http://localhost:8080
 ```
+[DEPLOY.md](DEPLOY.md) has the production commands (HTTPS on a 1 GB VM) and the
+measured RAM per service; [docker/README.md](docker/README.md) explains each file.
 
 ## 🔧 API Usage
 
@@ -311,6 +320,13 @@ rankers like rises to the top, and a strong hit from either one still counts.
 |---|---|---|---|
 | Agent / API (`src/rag.py`) | BM25 (`src/lexical.py`) | bge-m3 vectors in `data/files/index.npz`, queries embedded on Cloudflare Workers AI | BM25 only |
 | Browser (Search tab) | BM25 (`frontend/src/lib/search.ts`) | multilingual-e5-small vectors in `frontend/public/search-dense.json`, queries embedded in the browser | BM25 only |
+| Retrieval service (`src/retrieval_service.py`, Compose) | BM25 | the same e5-small vectors, queries embedded on the server with the 8-bit ONNX model | BM25 only |
+
+In the Compose stack the agent searches through the retrieval service
+(`RETRIEVAL_URL`), and the Search tab's meaning toggle asks it first
+(`VITE_RETRIEVAL_URL`), so a phone does not download the 120 MB model. If the
+service is not in hybrid mode or does not answer, the browser falls back to its
+own model, then to BM25.
 
 `SEARCH_BACKEND=auto|hybrid|semantic|lexical` picks the agent's backend. `auto`
 is hybrid when `index.npz` exists and Cloudflare keys are set, else lexical. In
