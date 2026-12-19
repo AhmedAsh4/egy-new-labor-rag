@@ -31,6 +31,12 @@ useless in English (0.00): there is no word overlap. That gap is why the project
 search (multilingual embeddings match meaning across languages), RRF to keep BM25's precision
 on exact terms, and an optional rewrite of dialect and English questions into formal Arabic.
 
+Stopwords are matched on the word itself (also with a leading و/ف, and with an attached pronoun
+after a particle, as in فيها or منه), never on its stem. Earlier, content words whose stem equals a
+stopword were dropped: هيئة, مائة/بالمائة, الفئات, الغير, ودية. Fixing that left the numbers above
+unchanged, because no eval question uses those words. Queries that do now use them; for example,
+"خمسة وعشرين بالمائة" now ranks the overtime-pay articles first.
+
 ### Abstention
 
 `search_law` refuses to return evidence when its best match is too weak, and the agent then

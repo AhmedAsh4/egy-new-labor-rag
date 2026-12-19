@@ -30,6 +30,12 @@ NORMALIZE_INPUTS = [
     "الأجْرُ الإضافيُّ",  # harakat
     "الإجــــــازة",  # tatweel
     "مسؤول هيئة سائق",  # ؤ -> و, ئ -> ي
+    # content words whose stem equals a stopword: kept (were dropped before)
+    "الهيئة القومية للتأمين الاجتماعي والهيئات",
+    "خمسة وثلاثين بالمائة من الأجر لفئات العمال",
+    "حقوق الغير والأجر الكلي في موعد معين وتسوية ودية",
+    # function words with clitics: still dropped
+    "وذلك فيها منه عليه كلها وغيرها انها وكانت ولها",
     "مادة ١٢٤ و۱۲۵ والفقرة 3",  # Arabic-Indic and Persian digits
     "کارگر یک",  # Persian kaf and ya
     "Annual LEAVE, Article 124!",  # Latin lowercase, punctuation dropped
