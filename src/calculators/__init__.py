@@ -6,11 +6,12 @@ relies on, and the open questions that apply. Run
 ``python -m src.calculators`` to list every open question.
 """
 
-from .annual_leave import annual_leave
+from .annual_leave import annual_leave, leave_pay
 from .common import OPEN_QUESTIONS, CalcResult, OpenQuestion, Step
 from .end_of_service import end_of_service
 from .notice import notice
 from .overtime import overtime
+from .wages import wages_due
 
 __all__ = [
     "OPEN_QUESTIONS",
@@ -20,8 +21,10 @@ __all__ = [
     "annual_leave",
     "daily_wage_from_monthly",
     "end_of_service",
+    "leave_pay",
     "notice",
     "overtime",
+    "wages_due",
 ]
 
 

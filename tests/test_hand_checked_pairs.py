@@ -23,7 +23,8 @@ def test_mapping_matches_hand_checked_pair(pair):
     got = mapping.by_new(pair["new"])
     assert got is not None, f"article {pair['new']} missing from the mapping"
     assert got.old_id == pair["old"], f"{pair['subject']}: mapped to {got.old_id}"
-    assert got.relation in ("same", "amended")
+    # Confident pairs (above the LLM check band) are kept from similarity alone as "unverified".
+    assert got.relation in ("same", "amended", "unverified")
 
 
 def test_fixture_is_well_formed():

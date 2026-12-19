@@ -2,9 +2,14 @@
 
 A Retrieval-Augmented Generation (RAG) system for answering questions about the New Egyptian Labor Law No. 14 of 2025.
 
+> **Portfolio demo, not legal advice.** This project shows how a legal assistant can be built. Its answers and
+> figures may be wrong, and some calculations rest on stated assumptions where the law is silent (see
+> [Calculation tools](#-calculation-tools)). For a real problem, ask a lawyer or the labour office.
+
 ## 🌟 Features
 
-- **Semantic Search**: bge-m3 embeddings (Cloudflare Workers AI) and a small NumPy vector index over every article, including the 13 enactment articles
+- **Search without keys**: BM25 keyword search over both laws, built at build time into a static file and run in the browser (and by the agent), no model or API key needed
+- **Semantic search (optional)**: bge-m3 embeddings (Cloudflare Workers AI) and a small NumPy vector index, used by the agent when Cloudflare keys are set
 - **Calculation tools**: end-of-service amounts, annual leave, notice and overtime under Law 14/2025, each with step-by-step working and article citations (`src/calculators/`)
 - **Smart Answer Generation**: Powered by compatible language models for accurate, citation-backed responses
 - **Bilingual Support**: Handles both Arabic and English queries seamlessly
@@ -162,12 +167,13 @@ GET http://localhost:8000/health
 
 ## 🛠️ Tech Stack
 
-- **Embeddings**: `@cf/baai/bge-m3` on Cloudflare Workers AI (1024 dimensions)
+- **Keyword search**: BM25 with Arabic normalisation and light stemming, in Python and in the browser
+- **Embeddings (optional)**: `@cf/baai/bge-m3` on Cloudflare Workers AI (1024 dimensions)
 - **Vector index**: NumPy, exact cosine search (about 0.6 MB for the whole law)
 - **LLM**: any OpenAI-compatible chat endpoint (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); default Groq `openai/gpt-oss-120b`
 - **Agent**: LangGraph (tool calling, citation check)
 - **Backend**: FastAPI
-- **Frontend**: Streamlit
+- **Frontend**: React + Vite (`frontend/`, for Cloudflare Pages); the older Streamlit app is in `src/app.py`
 
 ## 📊 Agent pipeline
 
@@ -193,9 +199,89 @@ r.articles        # ['156', '164']
 r.open_questions  # readings that still need checking
 ```
 
-Every figure comes from the law text and cites its article. Where the text is
-unclear the calculators leave the amount open instead of guessing; list those
-open questions with `python -m src.calculators`.
+Every figure cites its article. Where the law is silent, the calculators apply
+a stated **assumption** and list it in `open_questions` with `kind="assumption"`,
+so every result says which parts rest on it:
+
+| Assumption | Rule used | Articles |
+|---|---|---|
+| `hourly-wage` | hourly wage = monthly wage ÷ 30 ÷ 8 (when no hourly wage is given) | 2, 117, 121 |
+| `partial-years` | partial years of service count pro rata (4 years 6 months = 4.5) | 154, 165, 172, 241 |
+| `leave-first-year` | 6 to 12 months of service: leave = 15 days × months ÷ 12 | 124 |
+| `worker-short-notice` | a worker who leaves without serving the notice may owe the employer their wage for the unserved part, unless the employer waived it (low confidence) | 161, 164 |
+
+Readings of the text that should be checked by hand have `kind="check"`. List
+both with `python -m src.calculators`.
+
+**In the browser.** `frontend/src/lib/law/` is a TypeScript port of the same
+calculators (plus `leave_pay` and `wages_due`, which the guided flow needs), so
+the static site's Calculate tab gives real results with no server. It uses exact
+fraction arithmetic and rounds half up to the piastre like the Python `Decimal`
+code. `python -m scripts.build_calc_fixtures` records 32 cases covering every
+calculator branch and all four assumptions into `tests/data/calc_cases.json`;
+`tests/test_calc_fixtures.py` checks the file is current, and
+`frontend/src/lib/law/__tests__/parity.test.ts` replays it through the TS port
+(amounts, step amounts, articles, open questions and extra values must match).
+After changing a rule, change both versions and rebuild the fixtures.
+
+## 🔎 Search: keyword, dense and hybrid (RRF)
+
+Search runs in two places, and both fuse keyword and dense rankings with
+**reciprocal rank fusion** (RRF: each article scores `Σ 1 / (60 + rank)` over
+the rankings it appears in; the top 50 of each ranking are fused). RRF needs no
+calibration between BM25 scores and cosine similarities, so an article both
+rankers like rises to the top, and a strong hit from either one still counts.
+
+| Where | Keyword side | Dense side | Without the dense side |
+|---|---|---|---|
+| Agent / API (`src/rag.py`) | BM25 (`src/lexical.py`) | bge-m3 vectors in `data/files/index.npz`, queries embedded on Cloudflare Workers AI | BM25 only |
+| Browser (Search tab) | BM25 (`frontend/src/lib/search.ts`) | multilingual-e5-small vectors in `frontend/public/search-dense.json`, queries embedded in the browser | BM25 only |
+
+`SEARCH_BACKEND=auto|hybrid|semantic|lexical` picks the agent's backend. `auto`
+is hybrid when `index.npz` exists and Cloudflare keys are set, else lexical. In
+hybrid mode a query that fails to embed falls back to BM25.
+
+**Keyword index.** `python -m scripts.build_search_index` turns the chunks of
+both laws into `frontend/public/search-index.json` (about 850 KB, 180 KB gzipped).
+Python and the browser normalise Arabic the same way and use the light10 stemmer.
+On its own it is keyword search: formal Arabic words like the law's own find the
+right articles, while dialect or English queries find little.
+
+**Browser vectors (to build on a PC or Colab).** Model downloads are blocked in
+the cloud workspace, so the browser's vectors are built elsewhere and committed:
+
+```bash
+pip install -r requirements-embed.txt          # sentence-transformers
+python -m scripts.build_dense_index --check    # writes frontend/public/search-dense.json
+git add frontend/public/search-dense.json
+```
+
+Until that file exists the Search tab is keyword-only and shows no toggle. Once
+it exists, a "search by meaning" switch appears. Turning it on loads
+Transformers.js (pinned, from jsDelivr) and the 8-bit ONNX copy of the same
+model from Hugging Face, once, cached by the browser.
+
+**Why multilingual-e5-small in the browser:**
+
+| Model | Browser download | Quality for Arabic retrieval | Notes |
+|---|---|---|---|
+| **multilingual-e5-small** (chosen) | ~118 MB (q8) | good for its size | 384 dims; article vectors ~300 KB; 512-token limit (long articles are truncated) |
+| paraphrase-multilingual-MiniLM-L12-v2 | ~118 MB (q8) | weaker for retrieval | trained for sentence similarity; 128-token limit |
+| multilingual-e5-base | ~280 MB (q8) | better | 768 dims; heavy for phones |
+| bge-m3 (the agent's model) | ~570 MB (q8) | best | too heavy for a web page; stays on the server |
+
+Article vectors are stored as int8, each row scaled to ±127: in tests this keeps
+cosine ≥ 0.9999 against float vectors and 99% of the top-10 results. Smaller
+options if 118 MB is too much: embed queries on a small Cloudflare Worker with
+the agent's bge-m3 (a few KB per query, but a server and keys), or keep
+keyword-only search on mobile.
+
+**Parity.** `tests/data/search_cases.json` pins the BM25 rankings and
+`tests/data/hybrid_cases.json` pins RRF, dense ranking and hybrid results (with
+fixed random vectors) between `src/hybrid.py` and `frontend/src/lib/hybrid.ts`.
+`python -m scripts.build_search_index` rewrites both.
+
+Rebuild the index whenever the chunks change (a test fails until you do).
 
 ## 🤝 Contributing
 
@@ -203,7 +289,9 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## ⚠️ Legal Disclaimer
 
-This system provides legal information only, not legal advice. Consult a qualified lawyer for specific legal counsel regarding Egyptian Labor Law matters.
+This is a portfolio demo. It gives general legal information only, not legal advice: answers and figures
+may be wrong, and some calculations rest on the assumptions listed above. Consult a qualified lawyer or
+the labour office for a real case. The site shows the same notice on every page.
 
 ## 👨‍💻 Author
 

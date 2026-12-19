@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useI18n } from "../i18n/context";
 import { SITUATION_INFO, type Situation } from "../data/situations";
-import type { ArticleRef } from "../data/placeholder/articles";
 import { ask } from "../lib/api";
 import { formatNumber } from "../lib/format";
-import { ExampleTag } from "./ExampleTag";
 import { RichText } from "./RichText";
 
 export interface ChatMessage {
@@ -23,8 +21,8 @@ interface Props {
   situation: Situation;
   messages: ChatMessage[];
   onMessages: ChatUpdate;
-  /** Article shown on placeholder replies. */
-  citation?: ArticleRef;
+  /** Law 14/2025 article number shown on placeholder replies. */
+  citation?: string;
 }
 
 export function FollowUpChat({ situation, messages, onMessages, citation }: Props) {
@@ -80,7 +78,7 @@ export function FollowUpChat({ situation, messages, onMessages, citation }: Prop
               <RichText text={m.text} />
               {m.stub && citation && (
                 <span className="cite">
-                  {t("article")} {formatNumber(lang, Number(citation.number))} <ExampleTag show={citation.placeholder} />
+                  {t("article")} {/^\d+$/.test(citation) ? formatNumber(lang, Number(citation)) : citation}
                 </span>
               )}
             </div>

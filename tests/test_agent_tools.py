@@ -60,3 +60,16 @@ def test_compare_with_mapping_new_article(rag):
     assert out["verified"] is False
     out = json.loads(tools_by_name(rag, mapping)["compare_old_new"].invoke({"new_article": 13}))
     assert "No mapping" in out["error"]
+
+
+def test_tools_work_without_any_keys(tmp_path):
+    from src.rag import LaborRAG
+    from tests.conftest import CHUNKS
+
+    rag = LaborRAG(CHUNKS, tmp_path / "none.npz")  # keyword search, no embedder
+    tools = tools_by_name(rag)
+    out = json.loads(tools["search_law"].invoke({"query": "ساعات العمل الإضافية الليلية", "k": 3}))
+    assert out["article_ids"][0] == "121"
+    ot = json.loads(tools["overtime_pay"].invoke({"monthly_wage": 9600, "day_hours": 10}))
+    assert ot["amount_egp"] == "540.00"
+    assert any(q["id"] == "hourly-wage" and q["kind"] == "assumption" for q in ot["open_questions"])

@@ -6,7 +6,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from src.api import MAX_HISTORY_MESSAGES, create_app  # noqa: E402
+from src.api import MAPPING_FILE, MAX_HISTORY_MESSAGES, create_app  # noqa: E402
 from src.llm import LLMNotConfigured  # noqa: E402
 from src.rag import LaborRAG  # noqa: E402
 from tests.conftest import CHUNKS  # noqa: E402
@@ -65,7 +65,7 @@ def test_bad_requests_are_rejected(rag, payload):
 
 
 def test_no_index_is_503(tmp_path):
-    rag = LaborRAG(CHUNKS, tmp_path / "none.npz", embedder=FakeEmbedder())
+    rag = LaborRAG(CHUNKS, tmp_path / "none.npz", embedder=FakeEmbedder(), backend="semantic")
     r = client(rag).post("/ask", json={"query": "leave?"})
     assert r.status_code == 503 and "index" in r.json()["detail"]
 
@@ -109,7 +109,14 @@ def test_health(rag, monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     body = client(rag).get("/health").json()
-    assert body == {"status": "healthy", "index_ready": True, "laws": ["14/2025"], "mapping_ready": False, "llm_configured": False}
+    assert body == {
+        "status": "healthy",
+        "index_ready": True,
+        "search": "hybrid",
+        "laws": ["14/2025"],
+        "mapping_ready": MAPPING_FILE.exists(),  # the committed article_map.json is loaded
+        "llm_configured": False,
+    }
 
 
 def test_cors_allows_the_site_and_dev_servers_only(rag, monkeypatch):

@@ -4,11 +4,11 @@ React + TypeScript + Vite front end for the Egyptian labor law assistant,
 built from the approved guided-flow mockup. Arabic (RTL) is the default; the
 header button switches to English (LTR). The layout is mobile-first.
 
-> **Placeholder data.** All amounts, calculation rules, article numbers and
-> article texts are examples. They live in `src/data/placeholder/` (see the
-> README there), carry `placeholder: true`, and render with an "example" tag
-> plus a banner at the top of the page. The real rules and the Law 12/2003 →
-> Law 14/2025 mapping are not built yet.
+> **Portfolio demo, not legal advice.** The Calculate tab runs the real Law
+> 14/2025 calculators in the browser (`src/lib/law`, a TypeScript port of
+> `src/calculators`) and shows article text from the static search index. The
+> Old vs new tab still uses example pairs from `src/data/placeholder/`, tagged
+> "example" with a banner on that tab.
 
 ## Views
 
@@ -41,7 +41,7 @@ the UI works without the backend.
 ```bash
 npm ci
 npm run dev        # local dev server
-npm test           # unit tests (placeholder calculator, /ask client)
+npm test           # unit tests (calculators + Python parity, search, /ask client)
 npm run build      # type-check + production build into dist/
 ```
 

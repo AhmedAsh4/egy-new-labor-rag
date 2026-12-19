@@ -133,6 +133,7 @@ def create_app(
         return {
             "status": "healthy",
             "index_ready": rag.ready,
+            "search": rag.backend,
             "laws": rag.laws,
             "mapping_ready": mapping is not None,
             "llm_configured": bool(os.environ.get("LLM_API_KEY") or os.environ.get("GROQ_API_KEY")),
