@@ -75,6 +75,23 @@ const STOPWORDS = new Set(
     .map(normalizeSearch),
 );
 
+/** Particles that take an attached pronoun (فيها, منه, عليه, كلها, غيره, انها): those forms are function words too. */
+const PRONOUN_HOSTS = new Set("في من عن على الى مع كل غير بين ان كان عند بعد قبل لدى".split(" ").map(normalizeSearch));
+const PRONOUN_SUFFIXES = ["هما", "هم", "هن", "ها", "ه"];
+
+/**
+ * A stopword, possibly with a leading و/ف and, after a particle, an attached pronoun.
+ * Checked on the word itself, never on its stem: stems of content words can equal a
+ * stopword (هيئة -> هييه -> هي, مائة -> مايه -> ما). Twin of is_stopword in src/lexical.py.
+ */
+export function isStopword(token: string): boolean {
+  if (STOPWORDS.has(token)) return true;
+  if (token.length >= 3 && "وف".includes(token[0]) && STOPWORDS.has(token.slice(1))) return true;
+  const forms = [token];
+  if (token.length >= 4 && "وف".includes(token[0])) forms.push(token.slice(1));
+  return forms.some((t) => PRONOUN_SUFFIXES.some((p) => t.endsWith(p) && PRONOUN_HOSTS.has(t.slice(0, -p.length))));
+}
+
 const isAscii = (s: string) => /^[\x00-\x7f]*$/.test(s);
 
 export function stem(token: string): string {
@@ -96,9 +113,9 @@ export function stem(token: string): string {
 export function tokenize(text: string): string[] {
   const out: string[] = [];
   for (const tok of normalizeSearch(text).match(TOKEN) ?? []) {
-    if (STOPWORDS.has(tok)) continue;
+    if (isStopword(tok)) continue;
     const s = stem(tok);
-    if (s && !STOPWORDS.has(s)) out.push(s);
+    if (s) out.push(s);
   }
   return out;
 }

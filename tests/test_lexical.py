@@ -87,3 +87,18 @@ def test_backend_can_be_forced(monkeypatch, tmp_path):
     assert forced.backend == "semantic" and not forced.ready
     with pytest.raises(ValueError):
         LaborRAG(PATHS, backend="vector")
+
+
+def test_content_words_whose_stem_is_a_stopword_are_kept():
+    from src.lexical import tokenize
+
+    # هيئة -> هييه -> هي, مائة -> مايه -> ما, فئات -> فيات -> في: the stems equal stopwords
+    for word in ["هيئة", "الهيئات", "بالمائة", "الفئات", "الغير", "معين", "ودية"]:
+        assert tokenize(word), word
+
+
+def test_function_words_with_clitics_are_dropped():
+    from src.lexical import is_stopword, tokenize
+
+    assert tokenize("وذلك فيها منه عليه كلها وغيرها انها وكانت ولها فهو") == []
+    assert not is_stopword("ودية") and not is_stopword("هيئة")

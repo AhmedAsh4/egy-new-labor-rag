@@ -71,6 +71,7 @@ class AskResponse(BaseModel):
     related_questions: list[str] = Field(default_factory=list)  # always empty for now
     citations: list[Citation]
     grounded: bool
+    abstained: bool = False  # the law does not seem to cover the question (src/abstain.py)
 
 
 def load_mapping(path: Path = MAPPING_FILE) -> Mapping | None:
@@ -84,7 +85,10 @@ def create_app(
 ) -> FastAPI:
     from src.agent import build_graph, make_tools, run_agent
 
-    rag = rag or LaborRAG()
+    if rag is None:
+        from src.query_rewrite import rewriter_from_env
+
+        rag = LaborRAG(rewriter=rewriter_from_env())
     mapping = mapping if mapping is not None else load_mapping()
     tools = make_tools(rag, mapping)
     state: dict[str, Any] = {}
@@ -117,7 +121,7 @@ def create_app(
                 for a in (rag.get(i) for i in result.citations)
                 if a is not None
             ]
-            return AskResponse(answer=result.answer, related_questions=[], citations=citations, grounded=result.grounded)
+            return AskResponse(answer=result.answer, related_questions=[], citations=citations, grounded=result.grounded, abstained=result.abstained)
         except (IndexNotReady, LLMNotConfigured) as e:
             raise HTTPException(status_code=503, detail=str(e))
         except HTTPException:

@@ -66,12 +66,19 @@ class DenseHit:
 
 
 class DenseIndex:
-    """int8 vectors for the browser (search-dense.json), read in Python for parity and checks."""
+    """int8 vectors for the browser (search-dense.json), read in Python for parity and checks.
 
-    def __init__(self, ids: list[str], laws: list[str], vectors: np.ndarray, meta: dict) -> None:
-        if not (len(ids) == len(laws) == len(vectors)):
-            raise ValueError("ids, laws and vectors must have the same length")
+    A row is an article or a sub-chunk of a long one (src/chunking.py). ``parents``
+    names each row's article (default: the row id); search scores an article by its
+    best row and returns article ids.
+    """
+
+    def __init__(self, ids: list[str], laws: list[str], vectors: np.ndarray, meta: dict, parents: list[str] | None = None) -> None:
+        parents = list(parents) if parents is not None else list(ids)
+        if not (len(ids) == len(laws) == len(vectors) == len(parents)):
+            raise ValueError("ids, laws, parents and vectors must have the same length")
         self.ids = list(ids)
+        self.parents = parents
         self.laws = list(laws)
         self.vectors = np.asarray(vectors, dtype=np.int8)
         self.meta = meta
@@ -87,8 +94,8 @@ class DenseIndex:
             raise ValueError(f"Unsupported dense index version {d.get('version')}")
         raw = np.frombuffer(base64.b64decode(d["vectors"]), dtype=np.int8)
         vectors = raw.reshape(len(d["ids"]), d["dimensions"])
-        meta = {k: v for k, v in d.items() if k not in ("ids", "laws", "vectors")}
-        return cls(d["ids"], d["laws"], vectors, meta)
+        meta = {k: v for k, v in d.items() if k not in ("ids", "laws", "vectors", "parents")}
+        return cls(d["ids"], d["laws"], vectors, meta, d.get("parents"))
 
     @classmethod
     def load(cls, path: str | Path) -> "DenseIndex":
@@ -101,11 +108,12 @@ class DenseIndex:
             "dimensions": self.dimensions,
             "ids": self.ids,
             "laws": self.laws,
+            **({"parents": self.parents} if self.parents != self.ids else {}),
             "vectors": base64.b64encode(self.vectors.tobytes()).decode("ascii"),
         }
 
     def search(self, query: Sequence[float], k: int = DEPTH, law: str | None = None) -> list[DenseHit]:
-        """Cosine ranking against the stored int8 rows. Ties go to the earlier row."""
+        """Articles ranked by their best row's cosine. Ties go to the article whose first row is earlier."""
         q = np.asarray(query, dtype=np.float64).reshape(-1)
         if q.shape[0] != self.dimensions:
             raise ValueError(f"Query has {q.shape[0]} dimensions, index has {self.dimensions}")
@@ -113,8 +121,17 @@ class DenseIndex:
         if n == 0:
             return []
         scores = [float(np.dot(self.vectors[i].astype(np.float64), q)) / (n * self._norms[i]) if self._norms[i] else 0.0 for i in range(len(self.ids))]
-        rows = sorted(((i, scores[i]) for i in range(len(self.ids)) if law is None or self.laws[i] == law), key=cmp_to_key(by_score))
-        return [DenseHit(self.ids[i], self.laws[i], s) for i, s in rows[:k]]
+        best: dict[str, tuple[int, float]] = {}  # parent -> (first row, best score)
+        for i in range(len(self.ids)):
+            if law is not None and self.laws[i] != law:
+                continue
+            p = self.parents[i]
+            if p not in best:
+                best[p] = (i, scores[i])
+            elif scores[i] > best[p][1]:
+                best[p] = (best[p][0], scores[i])
+        rows = sorted(best.values(), key=cmp_to_key(by_score))
+        return [DenseHit(self.parents[i], self.laws[i], s) for i, s in rows[:k]]
 
 
 def quantize(vectors: np.ndarray) -> np.ndarray:

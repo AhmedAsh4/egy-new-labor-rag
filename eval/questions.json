@@ -1,0 +1,555 @@
+{
+ "version": 1,
+ "law": "14/2025",
+ "status": "DRAFT: questions and gold article ids written by Claude from the article texts; Ahmed to review before the numbers are quoted.",
+ "notes": "gold lists the article(s) that answer the question; a hit on any of them counts for recall@k and MRR. lang: ar = formal Arabic, ar-eg = Egyptian dialect, en = English. unanswerable[].search_query is the formal Arabic query the agent would send to search_law (it is told to search in formal Arabic); abstention is tuned on those and on the formal-Arabic answerable questions.",
+ "questions": [
+  {
+   "id": "q01",
+   "lang": "ar",
+   "question": "ما مدة الإجازة السنوية التي يستحقها العامل؟",
+   "gold": [
+    "124"
+   ],
+   "topic": "annual leave"
+  },
+  {
+   "id": "q02",
+   "lang": "ar",
+   "question": "متى تزيد الإجازة السنوية إلى ثلاثين يومًا؟",
+   "gold": [
+    "124"
+   ],
+   "topic": "annual leave"
+  },
+  {
+   "id": "q03",
+   "lang": "ar",
+   "question": "هل يجوز تقسيم الإجازة السنوية أو تأجيلها؟",
+   "gold": [
+    "125"
+   ],
+   "topic": "annual leave"
+  },
+  {
+   "id": "q04",
+   "lang": "ar",
+   "question": "ما حكم الإجازة العارضة وعدد أيامها؟",
+   "gold": [
+    "128"
+   ],
+   "topic": "leave"
+  },
+  {
+   "id": "q05",
+   "lang": "ar",
+   "question": "هل للعامل إجازة لأداء فريضة الحج؟",
+   "gold": [
+    "130"
+   ],
+   "topic": "leave"
+  },
+  {
+   "id": "q06",
+   "lang": "ar",
+   "question": "ما حقوق العامل في الإجازة المرضية؟",
+   "gold": [
+    "131"
+   ],
+   "topic": "leave"
+  },
+  {
+   "id": "q07",
+   "lang": "ar",
+   "question": "ما مدة إجازة الوضع للعاملة؟",
+   "gold": [
+    "54"
+   ],
+   "topic": "women"
+  },
+  {
+   "id": "q08",
+   "lang": "ar",
+   "question": "ما فترات الرضاعة المقررة للعاملة؟",
+   "gold": [
+    "56"
+   ],
+   "topic": "women"
+  },
+  {
+   "id": "q09",
+   "lang": "ar",
+   "question": "هل تستحق العاملة إجازة بدون أجر لرعاية طفلها؟",
+   "gold": [
+    "57"
+   ],
+   "topic": "women"
+  },
+  {
+   "id": "q10",
+   "lang": "ar",
+   "question": "هل يجوز للعاملة إنهاء العقد بسبب الزواج أو الحمل؟",
+   "gold": [
+    "58"
+   ],
+   "topic": "women"
+  },
+  {
+   "id": "q11",
+   "lang": "ar",
+   "question": "ما الحد الأدنى لسن تشغيل الأطفال؟",
+   "gold": [
+    "62"
+   ],
+   "topic": "children"
+  },
+  {
+   "id": "q12",
+   "lang": "ar",
+   "question": "ما الحد الأقصى لساعات عمل الطفل يوميًا؟",
+   "gold": [
+    "65"
+   ],
+   "topic": "children"
+  },
+  {
+   "id": "q13",
+   "lang": "ar",
+   "question": "ما الحد الأقصى لساعات العمل اليومية والأسبوعية؟",
+   "gold": [
+    "117"
+   ],
+   "topic": "working time"
+  },
+  {
+   "id": "q14",
+   "lang": "ar",
+   "question": "ما فترة الراحة لتناول الطعام خلال ساعات العمل؟",
+   "gold": [
+    "118"
+   ],
+   "topic": "working time"
+  },
+  {
+   "id": "q15",
+   "lang": "ar",
+   "question": "ما حق العامل في الراحة الأسبوعية؟",
+   "gold": [
+    "120"
+   ],
+   "topic": "working time"
+  },
+  {
+   "id": "q16",
+   "lang": "ar",
+   "question": "كيف يحسب أجر ساعات العمل الإضافية النهارية والليلية؟",
+   "gold": [
+    "121"
+   ],
+   "topic": "overtime"
+  },
+  {
+   "id": "q17",
+   "lang": "ar",
+   "question": "ما مدة فترة الاختبار في عقد العمل؟",
+   "gold": [
+    "90"
+   ],
+   "topic": "contract"
+  },
+  {
+   "id": "q18",
+   "lang": "ar",
+   "question": "هل يجب أن يكون عقد العمل مكتوبًا وبأي لغة؟",
+   "gold": [
+    "89"
+   ],
+   "topic": "contract"
+  },
+  {
+   "id": "q19",
+   "lang": "ar",
+   "question": "متى يعتبر عقد العمل غير محدد المدة؟",
+   "gold": [
+    "88"
+   ],
+   "topic": "contract"
+  },
+  {
+   "id": "q20",
+   "lang": "ar",
+   "question": "ما نسبة العلاوة السنوية الدورية؟",
+   "gold": [
+    "12"
+   ],
+   "topic": "wages"
+  },
+  {
+   "id": "q21",
+   "lang": "ar",
+   "question": "ما الحد الأقصى لما يقتطعه صاحب العمل من الأجر وفاء للقروض؟",
+   "gold": [
+    "113"
+   ],
+   "topic": "wages"
+  },
+  {
+   "id": "q22",
+   "lang": "ar",
+   "question": "ما مدة مهلة الإخطار في إنهاء العقد غير محدد المدة؟",
+   "gold": [
+    "156"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q23",
+   "lang": "ar",
+   "question": "ما التعويض إذا أنهى صاحب العمل العقد دون إخطار؟",
+   "gold": [
+    "164"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q24",
+   "lang": "ar",
+   "question": "ما التعويض عن الإنهاء لسبب غير مشروع؟",
+   "gold": [
+    "165"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q25",
+   "lang": "ar",
+   "question": "متى يعتبر العامل مستقيلًا بسبب الغياب؟",
+   "gold": [
+    "166"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q26",
+   "lang": "ar",
+   "question": "ما شروط تقديم الاستقالة وقبولها؟",
+   "gold": [
+    "167"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q27",
+   "lang": "ar",
+   "question": "هل يجوز فصل العامل بسبب المرض؟",
+   "gold": [
+    "173"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q28",
+   "lang": "ar",
+   "question": "ما سن التقاعد وإنهاء العقد عند بلوغ الستين؟",
+   "gold": [
+    "171"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q29",
+   "lang": "ar",
+   "question": "ما الجزاءات التأديبية التي يجوز توقيعها على العامل؟",
+   "gold": [
+    "139"
+   ],
+   "topic": "discipline"
+  },
+  {
+   "id": "q30",
+   "lang": "ar",
+   "question": "من يختص بتوقيع جزاء الفصل من العمل؟",
+   "gold": [
+    "148"
+   ],
+   "topic": "discipline"
+  },
+  {
+   "id": "q31",
+   "lang": "ar-eg",
+   "question": "ليا كام يوم إجازة في السنة؟",
+   "gold": [
+    "124"
+   ],
+   "topic": "annual leave"
+  },
+  {
+   "id": "q32",
+   "lang": "ar-eg",
+   "question": "صاحب الشغل رفدني من غير ما يبلغني، ليا إيه؟",
+   "gold": [
+    "164",
+    "165"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q33",
+   "lang": "ar-eg",
+   "question": "لو غبت كام يوم من غير عذر يعتبروني سبت الشغل؟",
+   "gold": [
+    "166"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q34",
+   "lang": "ar-eg",
+   "question": "الشغل بيخليني أشتغل ١٢ ساعة في اليوم، ده ينفع؟",
+   "gold": [
+    "117",
+    "119",
+    "121"
+   ],
+   "topic": "working time"
+  },
+  {
+   "id": "q35",
+   "lang": "ar-eg",
+   "question": "الساعة الزيادة بالليل بتتحسب بكام؟",
+   "gold": [
+    "121"
+   ],
+   "topic": "overtime"
+  },
+  {
+   "id": "q36",
+   "lang": "ar-eg",
+   "question": "مراتي حامل، تاخد إجازة وضع قد إيه؟",
+   "gold": [
+    "54"
+   ],
+   "topic": "women"
+  },
+  {
+   "id": "q37",
+   "lang": "ar-eg",
+   "question": "ينفع المدير يخصم مني أكتر من خمس أيام في الشهر؟",
+   "gold": [
+    "143"
+   ],
+   "topic": "discipline"
+  },
+  {
+   "id": "q38",
+   "lang": "ar-eg",
+   "question": "عايز أستقيل، أعمل إيه عشان الاستقالة تتقبل؟",
+   "gold": [
+    "167"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q39",
+   "lang": "ar-eg",
+   "question": "الشركة رفضت تديني شهادة خبرة، ده من حقي؟",
+   "gold": [
+    "175"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q40",
+   "lang": "ar-eg",
+   "question": "رحت الشغل ولقيت المصنع مقفول، هاخد يوميتي؟",
+   "gold": [
+    "111"
+   ],
+   "topic": "wages"
+  },
+  {
+   "id": "q41",
+   "lang": "ar-eg",
+   "question": "هل الشركة تقدر تخليني تحت الاختبار ست شهور؟",
+   "gold": [
+    "90"
+   ],
+   "topic": "contract"
+  },
+  {
+   "id": "q42",
+   "lang": "ar-eg",
+   "question": "الشركة دفعت لي كورس، لو مشيت لازم أرجع الفلوس؟",
+   "gold": [
+    "95"
+   ],
+   "topic": "contract"
+  },
+  {
+   "id": "q43",
+   "lang": "en",
+   "question": "How many days of annual leave does a worker get?",
+   "gold": [
+    "124"
+   ],
+   "topic": "annual leave"
+  },
+  {
+   "id": "q44",
+   "lang": "en",
+   "question": "How long is maternity leave?",
+   "gold": [
+    "54"
+   ],
+   "topic": "women"
+  },
+  {
+   "id": "q45",
+   "lang": "en",
+   "question": "What is the maximum number of working hours per day?",
+   "gold": [
+    "117"
+   ],
+   "topic": "working time"
+  },
+  {
+   "id": "q46",
+   "lang": "en",
+   "question": "How is overtime pay calculated?",
+   "gold": [
+    "121"
+   ],
+   "topic": "overtime"
+  },
+  {
+   "id": "q47",
+   "lang": "en",
+   "question": "How long can a probation period last?",
+   "gold": [
+    "90"
+   ],
+   "topic": "contract"
+  },
+  {
+   "id": "q48",
+   "lang": "en",
+   "question": "What notice period applies when ending an open-ended contract?",
+   "gold": [
+    "156"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q49",
+   "lang": "en",
+   "question": "What compensation is owed for unfair dismissal?",
+   "gold": [
+    "165"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q50",
+   "lang": "en",
+   "question": "Can an employer fire a worker who is sick?",
+   "gold": [
+    "173"
+   ],
+   "topic": "termination"
+  },
+  {
+   "id": "q51",
+   "lang": "en",
+   "question": "What is the minimum age for employing children?",
+   "gold": [
+    "62"
+   ],
+   "topic": "children"
+  },
+  {
+   "id": "q52",
+   "lang": "en",
+   "question": "How much is the annual pay raise?",
+   "gold": [
+    "12"
+   ],
+   "topic": "wages"
+  },
+  {
+   "id": "q53",
+   "lang": "en",
+   "question": "Can the employer dismiss a worker without going to the labour court?",
+   "gold": [
+    "148"
+   ],
+   "topic": "discipline"
+  },
+  {
+   "id": "q54",
+   "lang": "en",
+   "question": "What severance is paid when a worker is laid off for economic reasons?",
+   "gold": [
+    "241"
+   ],
+   "topic": "termination"
+  }
+ ],
+ "unanswerable": [
+  {
+   "id": "u01",
+   "lang": "ar",
+   "question": "ما نسبة ضريبة الدخل على المرتبات؟",
+   "why": "income tax is set by the income tax law, not the labour law",
+   "search_query": "نسبة ضريبة الدخل على المرتبات"
+  },
+  {
+   "id": "u02",
+   "lang": "ar",
+   "question": "كيف يحسب المعاش عند الإحالة للتقاعد؟",
+   "why": "pension amounts are set by the social insurance law",
+   "search_query": "طريقة حساب المعاش عند الإحالة للتقاعد"
+  },
+  {
+   "id": "u03",
+   "lang": "ar-eg",
+   "question": "إيجار الشقة اللي ساكن فيها ينفع المالك يزوده؟",
+   "why": "housing rent, not employment",
+   "search_query": "زيادة القيمة الإيجارية للمسكن"
+  },
+  {
+   "id": "u04",
+   "lang": "ar",
+   "question": "ما إجراءات تسجيل شركة جديدة في السجل التجاري؟",
+   "why": "company registration",
+   "search_query": "إجراءات قيد شركة جديدة في السجل التجاري"
+  },
+  {
+   "id": "u05",
+   "lang": "en",
+   "question": "What is the VAT rate in Egypt?",
+   "why": "tax law",
+   "search_query": "نسبة ضريبة القيمة المضافة"
+  },
+  {
+   "id": "u06",
+   "lang": "en",
+   "question": "How do I renew my driving licence?",
+   "why": "traffic law",
+   "search_query": "إجراءات تجديد رخصة القيادة"
+  },
+  {
+   "id": "u07",
+   "lang": "ar-eg",
+   "question": "مراتي عايزة تطلق، النفقة بتتحسب إزاي؟",
+   "why": "family law; alimony",
+   "search_query": "حساب نفقة الزوجة عند الطلاق"
+  },
+  {
+   "id": "u08",
+   "lang": "ar",
+   "question": "ما شروط الحصول على الجنسية المصرية؟",
+   "why": "nationality law",
+   "search_query": "شروط الحصول على الجنسية المصرية"
+  }
+ ]
+}

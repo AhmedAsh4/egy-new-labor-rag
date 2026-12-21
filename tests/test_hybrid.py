@@ -54,3 +54,20 @@ def test_hybrid_falls_back_to_bm25_without_vectors():
 def test_fixtures_are_current():
     """tests/data/hybrid_cases.json: python -m scripts.build_search_index. The frontend replays it."""
     assert json.loads(HYBRID_CASES.read_text(encoding="utf-8")) == json.loads(json.dumps(hybrid_cases(PATHS), ensure_ascii=False))
+
+
+def test_abstention_threshold_tuning_keeps_answerable_first():
+    from src.abstain import tune_threshold
+
+    t = tune_threshold([0.9, 0.8, 0.6, 0.5], [0.1, 0.55, 0.95], min_kept=0.75)
+    assert t["threshold"] == 0.6 and t["answerable_kept"] == 0.75
+    assert t["unanswerable_rejected"] == pytest.approx(2 / 3)
+
+
+def test_keyword_confidence_separates_on_and_off_topic():
+    from src.abstain import confidence
+
+    lexical = LexicalIndex(load_all(PATHS))
+    assert confidence(lexical, "مدة الإجازة السنوية", law="14/2025") > 0.8
+    assert confidence(lexical, "حساب نفقة الزوجة عند الطلاق", law="14/2025") < 0.37
+    assert confidence(lexical, "how to renew a licence", law="14/2025") == 0.0

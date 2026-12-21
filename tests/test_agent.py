@@ -92,3 +92,27 @@ def test_model_errors_propagate(rag):
         run_agent(graph, "leave?")
 
 
+
+
+def test_off_topic_search_abstains_with_a_fixed_answer(rag):
+    off = tool_call("search_law", {"query": "حساب نفقة الزوجة عند الطلاق"})
+    model, graph = agent_with(rag, [off, "Alimony depends on the husband's income."])
+    out = run_agent(graph, "How is alimony calculated after divorce?")
+    result = json.loads(next(m for m in model.seen[1] if isinstance(m, ToolMessage)).content)
+    assert result["abstained"] is True and result["article_ids"] == []
+    assert out.abstained and not out.grounded and out.citations == []
+    assert "Labour Law 14/2025" in out.answer
+
+
+def test_on_topic_search_is_not_gated(rag):
+    _, graph = agent_with(rag, [tool_call("search_law", {"query": "مدة الإجازة السنوية"}), "15 days [Article 124]."])
+    out = run_agent(graph, "leave?")
+    assert out.grounded and not out.abstained
+
+
+def test_abstained_search_then_good_search_still_answers(rag):
+    first = tool_call("search_law", {"query": "نفقة الزوجة عند الطلاق"}, "c1")
+    second = tool_call("search_law", {"query": "مدة الإجازة السنوية"}, "c2")
+    _, graph = agent_with(rag, [first, second, "15 days [Article 124]."])
+    out = run_agent(graph, "leave?")
+    assert out.grounded and not out.abstained

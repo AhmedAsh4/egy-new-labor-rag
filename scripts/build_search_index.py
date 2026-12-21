@@ -20,6 +20,30 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "frontend/public/search-index.json"
 CASES = ROOT / "tests/data/search_cases.json"
 HYBRID_CASES = ROOT / "tests/data/hybrid_cases.json"
+NORMALIZE_CASES = ROOT / "tests/data/normalize_cases.json"
+
+# Inputs for Python/TypeScript normalisation parity: each rule, then mixed text.
+NORMALIZE_INPUTS = [
+    "أجر إجازة آخر ٱلعامل",  # hamza/madda alef forms -> ا
+    "مكافأة نهاية الخدمة",  # ة -> ه
+    "مستشفى على حتى",  # ى -> ي
+    "الأجْرُ الإضافيُّ",  # harakat
+    "الإجــــــازة",  # tatweel
+    "مسؤول هيئة سائق",  # ؤ -> و, ئ -> ي
+    # content words whose stem equals a stopword: kept (were dropped before)
+    "الهيئة القومية للتأمين الاجتماعي والهيئات",
+    "خمسة وثلاثين بالمائة من الأجر لفئات العمال",
+    "حقوق الغير والأجر الكلي في موعد معين وتسوية ودية",
+    # function words with clitics: still dropped
+    "وذلك فيها منه عليه كلها وغيرها انها وكانت ولها",
+    "مادة ١٢٤ و۱۲۵ والفقرة 3",  # Arabic-Indic and Persian digits
+    "کارگر یک",  # Persian kaf and ya
+    "Annual LEAVE, Article 124!",  # Latin lowercase, punctuation dropped
+    "ﻻ ﷲ",  # presentation forms (NFKC)
+    "العاملين والعاملات بالمنشأة وللعامل",  # prefixes and suffixes
+    "إزاي آخد إجازتي اللي فاتت؟",  # dialect: stopwords and clitics
+    "في من على",  # stopwords only
+]
 
 # Queries whose Python results the frontend test must reproduce exactly.
 CASE_QUERIES = [
@@ -59,15 +83,25 @@ def hybrid_cases(chunk_paths: list[Path]) -> dict:
 
     The dense vectors are random (16 dimensions, fixed seed), not a model's:
     the point is that both implementations rank and fuse them identically.
+    Long articles are split as for a 200-token model, so some articles have
+    several rows and search must dedupe them back to the article.
     """
     import numpy as np
 
+    from src.chunking import split_all
     from src.hybrid import DenseIndex, hybrid_search, quantize, rrf
 
     articles = load_all(chunk_paths)
     lexical = LexicalIndex(articles)
     rng = np.random.default_rng(14_2025)
-    dense = DenseIndex([a.id for a in articles], [a.law for a in articles], quantize(rng.standard_normal((len(articles), 16))), {"model": "random-test-vectors"})
+    chunks = split_all(articles, max_tokens=200, overlap=32)
+    dense = DenseIndex(
+        [c.id for c in chunks],
+        [c.law for c in chunks],
+        quantize(rng.standard_normal((len(chunks), 16))),
+        {"model": "random-test-vectors"},
+        [c.parent for c in chunks],
+    )
     queries = []
     for q, law in CASE_QUERIES:
         qv = [round(float(x), 6) for x in rng.standard_normal(16)]
@@ -85,6 +119,12 @@ def hybrid_cases(chunk_paths: list[Path]) -> dict:
         "dense": dense.to_dict(),
         "queries": queries,
     }
+
+
+def normalize_cases() -> list[dict]:
+    from src.lexical import normalize_search, tokenize
+
+    return [{"input": t, "normalized": normalize_search(t), "tokens": tokenize(t)} for t in NORMALIZE_INPUTS]
 
 
 def build(chunk_paths: list[Path]) -> dict:
@@ -106,6 +146,8 @@ def main() -> None:
     print(f"Wrote {len(CASE_QUERIES)} test cases to {CASES}")
     HYBRID_CASES.write_text(json.dumps(hybrid_cases(paths), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"Wrote hybrid test cases to {HYBRID_CASES}")
+    NORMALIZE_CASES.write_text(json.dumps(normalize_cases(), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    print(f"Wrote normalisation cases to {NORMALIZE_CASES}")
 
 
 if __name__ == "__main__":

@@ -21,9 +21,11 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from src.corpus import LAW_ID, Article, load_chunks
 from src.embeddings import CloudflareEmbedder, Embedder, EmbeddingError
+from src.abstain import confidence
 from src.hybrid import DEPTH, fuse
 from src.lexical import LexicalIndex
 from src.vector_index import VectorIndex, corpus_fingerprint
@@ -46,6 +48,20 @@ class Retrieved:
     score: float
 
 
+@dataclass
+class Signals:
+    """How well the best hit matches, for the abstention gate (src/abstain.py)."""
+
+    keyword: float  # idf-weighted share of query terms in the top BM25 article
+    dense: float | None = None  # top cosine similarity, when dense search ran
+
+    @property
+    def abstain(self) -> bool:
+        from src.abstain import should_abstain
+
+        return should_abstain(self.keyword, self.dense)
+
+
 class LaborRAG:
     def __init__(
         self,
@@ -54,6 +70,7 @@ class LaborRAG:
         embedder: Embedder | None = None,
         top_k: int = TOP_K,
         backend: str | None = None,
+        rewriter: Callable[[str], str] | None = None,
     ) -> None:
         paths = [chunks_files] if isinstance(chunks_files, (str, Path)) else list(chunks_files)
         loaded = [a for p in paths if Path(p).exists() for a in load_chunks(p)]
@@ -63,6 +80,8 @@ class LaborRAG:
         self.laws = sorted({a.law for a in loaded})
         self.top_k = top_k
         self._embedder = embedder
+        # Optional dialect/English -> formal Arabic rewrite for BM25 (src/query_rewrite.py).
+        self.rewriter = rewriter
         self.index: VectorIndex | None = None
         self.lexical = LexicalIndex(loaded)
         choice = (backend or os.environ.get("SEARCH_BACKEND") or "auto").lower()
@@ -96,27 +115,41 @@ class LaborRAG:
         return self._embedder
 
     def retrieve(self, query: str, k: int | None = None, law: str | None = LAW_ID) -> list[Retrieved]:
+        return self.retrieve_with_signals(query, k, law)[0]
+
+    def retrieve_with_signals(self, query: str, k: int | None = None, law: str | None = LAW_ID) -> tuple[list[Retrieved], Signals]:
         k = k or self.top_k
+        kw_query = self.keyword_query(query)
+        signals = Signals(confidence(self.lexical, kw_query, law=law))
         if self.backend == "lexical":
-            return self._lexical(query, k, law)
+            return self._lexical(kw_query, k, law), signals
         if self.index is None:
             raise IndexNotReady("The vector index has not been built yet.")
+        try:
+            vector = self.embedder.embed([query])[0]
+        except EmbeddingError as e:
+            if self.backend != "hybrid":
+                raise
+            logger.warning("Query embedding failed, using BM25 only: %s", e)
+            return self._lexical(kw_query, k, law), signals
+        dense_hits = self.index.search(vector, DEPTH if self.backend == "hybrid" else k, law=law)
+        signals.dense = dense_hits[0].score if dense_hits else None
         if self.backend == "hybrid":
-            try:
-                vector = self.embedder.embed([query])[0]
-            except EmbeddingError as e:
-                logger.warning("Query embedding failed, using BM25 only: %s", e)
-                return self._lexical(query, k, law)
-            lex = [h.id for h in self.lexical.search(query, DEPTH, law=law)]
-            dense = [h.id for h in self.index.search(vector, DEPTH, law=law) if h.id in self.articles]
+            lex = [h.id for h in self.lexical.search(kw_query, DEPTH, law=law)]
+            dense = [h.id for h in dense_hits if h.id in self.articles]
             fused = fuse(lex, dense, k, order=self.lexical.position)
-            return [Retrieved(self.articles[i], s) for i, s in fused]
-        vector = self.embedder.embed([query])[0]
-        hits = self.index.search(vector, k, law=law)
-        return [Retrieved(self.articles[h.id], h.score) for h in hits if h.id in self.articles]
+            return [Retrieved(self.articles[i], s) for i, s in fused], signals
+        return [Retrieved(self.articles[h.id], h.score) for h in dense_hits if h.id in self.articles], signals
 
-    def _lexical(self, query: str, k: int, law: str | None) -> list[Retrieved]:
-        return [Retrieved(self.articles[h.id], h.score) for h in self.lexical.search(query, k, law=law)]
+    def keyword_query(self, query: str) -> str:
+        """The text BM25 searches: the rewrite (if any) followed by the original question."""
+        if self.rewriter is None:
+            return query
+        rewritten = self.rewriter(query)
+        return query if rewritten == query else f"{rewritten} {query}"
+
+    def _lexical(self, kw_query: str, k: int, law: str | None) -> list[Retrieved]:
+        return [Retrieved(self.articles[h.id], h.score) for h in self.lexical.search(kw_query, k, law=law)]
 
     def get(self, article_id: str) -> Article | None:
         return self.articles.get(article_id)
