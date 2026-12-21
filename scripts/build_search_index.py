@@ -1,8 +1,8 @@
-"""Write the browser's keyword-search index: frontend/public/search-index.json.
+"""Write the browser's keyword-search index: web/public/search-index.json.
 
 Built from the chunk files of every law present, with no model and no API key.
 The frontend loads it on first search and scores queries in the browser
-(frontend/src/lib/search.ts); the agent builds the same index in memory.
+(web/src/lib/search.ts); the agent builds the same index in memory.
 
     python -m scripts.build_search_index
 """
@@ -17,7 +17,7 @@ from src.vector_index import corpus_fingerprint
 from scripts.build_index import existing, load_all
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "frontend/public/search-index.json"
+OUT = ROOT / "web/public/search-index.json"
 CASES = ROOT / "tests/data/search_cases.json"
 HYBRID_CASES = ROOT / "tests/data/hybrid_cases.json"
 NORMALIZE_CASES = ROOT / "tests/data/normalize_cases.json"

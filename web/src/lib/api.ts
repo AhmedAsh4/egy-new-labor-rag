@@ -1,8 +1,10 @@
 /**
- * Client for the FastAPI `POST /ask` endpoint (src/api.py).
+ * Client for `POST /ask`: the Azure Static Web App's managed API (api/function_app.py,
+ * VITE_API_URL="/api") or the Docker stack's FastAPI agent (src/api.py).
  *
- * Set VITE_API_URL to the API's base URL to use it. Without it the chat answers
- * with a clearly labelled placeholder reply so the UI can be tried offline.
+ * Without VITE_API_URL the chat answers with a clearly labelled placeholder reply so the
+ * UI can be tried offline. When the demo is busy (its free LLM quota is spent: HTTP 503)
+ * or a visitor hit the hourly limit (429), the server's own message is shown as the reply.
  */
 import type { Lang } from "../i18n/strings";
 
@@ -11,6 +13,8 @@ export interface AskResponse {
   relatedQuestions: string[];
   /** True when the answer is the built-in placeholder, not the RAG service. */
   stub: boolean;
+  /** True when the reply is the server's "busy" or "limit reached" message, not an answer. */
+  notice?: boolean;
 }
 
 const BASE = (import.meta.env.VITE_API_URL ?? "").trim().replace(/\/+$/, "");
@@ -41,9 +45,20 @@ export async function ask(question: string, context: string, lang: Lang, signal?
     body: JSON.stringify({ query }),
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
+  if (res.status === 429 || res.status === 503) {
+    const notice = parseNotice(await res.json().catch(() => null));
+    if (notice) return notice;
+  }
   if (!res.ok) throw new Error(`/ask returned ${res.status}`);
   const data: unknown = await res.json();
   return parseAskResponse(data);
+}
+
+/** The server's busy or rate-limit message ({detail}), or null if it sent none. */
+export function parseNotice(data: unknown): AskResponse | null {
+  const d = (data ?? {}) as { detail?: unknown; answer?: unknown };
+  const text = typeof d.answer === "string" && d.answer.trim() ? d.answer : typeof d.detail === "string" && d.detail.trim() ? d.detail : null;
+  return text ? { answer: text, relatedQuestions: [], stub: false, notice: true } : null;
 }
 
 export function parseAskResponse(data: unknown): AskResponse {

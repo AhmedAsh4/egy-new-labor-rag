@@ -15,7 +15,7 @@ export interface ChatMessage {
 
 export type ChatUpdate = (fn: (prev: ChatMessage[]) => ChatMessage[]) => void;
 
-const MAX_QUESTION = 2000;
+const MAX_QUESTION = 500; // the Azure API takes 600 characters: the question plus the situation's title
 
 interface Props {
   situation: Situation;

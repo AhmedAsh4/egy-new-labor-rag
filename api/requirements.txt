@@ -1,0 +1,6 @@
+# The managed API's packages. scripts/package_api.py installs these into
+# .python_packages/lib/site-packages for Python 3.11 and the workflow deploys with
+# skip_api_build, so we choose exactly what ships: the Free plan allows 250 MB for the whole app.
+azure-functions==1.24.0
+azure-cosmos==4.17.2
+numpy==1.26.4

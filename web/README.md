@@ -49,7 +49,7 @@ npm run build      # type-check + production build into dist/
 
 Project settings when it is set up:
 
-- Root directory: `frontend`
+- Root directory: `web`
 - Build command: `npm ci && npm run build`
 - Output directory: `dist`
 - Environment variable: `VITE_API_URL` = public API URL

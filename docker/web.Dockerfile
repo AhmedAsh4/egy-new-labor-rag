@@ -3,12 +3,12 @@
 # ---- deps: packages + source ---------------------------------------------
 FROM node:22-alpine AS deps
 # Same layout as the repo: the tests (and tsc -b) read fixtures from ../tests/data.
-WORKDIR /app/frontend
+WORKDIR /app/web
 # Lock file first, so a code change does not reinstall every package.
-COPY frontend/package.json frontend/package-lock.json ./
+COPY web/package.json web/package-lock.json ./
 RUN npm ci
 COPY tests/data/ /app/tests/data/
-COPY frontend/ ./
+COPY web/ ./
 
 # ---- test: type check + vitest (`docker compose --profile test run --rm web-test`) ----
 FROM deps AS test
@@ -26,7 +26,7 @@ RUN npm run build
 # ---- serve ----------------------------------------------------------------
 FROM nginxinc/nginx-unprivileged:1.27-alpine AS serve
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /app/frontend/dist /usr/share/nginx/html
+COPY --from=build /app/web/dist /usr/share/nginx/html
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD ["wget", "-qO", "/dev/null", "http://127.0.0.1:8080/healthz"]

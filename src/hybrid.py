@@ -11,7 +11,7 @@ Two dense sources use it:
 * the agent: bge-m3 vectors in data/files/index.npz (src/rag.py, backend
   ``hybrid``), with queries embedded on Cloudflare Workers AI;
 * the browser: multilingual-e5-small vectors in
-  frontend/public/search-dense.json (built by scripts/build_dense_index.py),
+  web/public/search-dense.json (built by scripts/build_dense_index.py),
   with queries embedded in the browser. :class:`DenseIndex` reads that file so
   the Python and TypeScript fusion can be checked against the same fixtures
   (tests/data/hybrid_cases.json).
@@ -153,7 +153,7 @@ def fuse(lexical_ids: Sequence[str], dense_ids: Sequence[str], k: int, order: di
 def hybrid_search(lexical, dense: DenseIndex | None, query: str, query_vector: Sequence[float] | None, k: int = 5, law: str | None = None) -> list[tuple[str, float]]:
     """BM25 fused with dense ranks; BM25 alone (its own scores) when vectors or the query vector are missing.
 
-    ``lexical`` is a :class:`src.lexical.LexicalIndex`. frontend/src/lib/hybrid.ts is the browser twin.
+    ``lexical`` is a :class:`src.lexical.LexicalIndex`. web/src/lib/hybrid.ts is the browser twin.
     """
     if dense is None or query_vector is None:
         return [(h.id, h.score) for h in lexical.search(query, k, law=law)]

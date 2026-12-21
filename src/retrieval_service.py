@@ -9,7 +9,7 @@ network, and the browser may call it instead of downloading the 118 MB model.
 It degrades instead of failing:
 
 * hybrid (BM25 + e5, fused by RRF) when the article vectors
-  (``DENSE_FILE``, default frontend/public/search-dense.json) and the ONNX
+  (``DENSE_FILE``, default web/public/search-dense.json) and the ONNX
   model (``E5_MODEL_DIR``, filled by the model-fetch job) are both present;
 * BM25 only otherwise, or for any query whose embedding fails.
 
@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 CHUNKS = [ROOT / "data/files/chunks.json", ROOT / "data/files/chunks_12_2003.json"]
-DENSE_FILE = ROOT / "frontend/public/search-dense.json"
+DENSE_FILE = ROOT / "web/public/search-dense.json"
 MODEL_DIR = Path("/models/multilingual-e5-small")
 MAX_QUERY = 500
 MAX_CONCURRENT = 4

@@ -4,12 +4,20 @@ import { Header, type Tab } from "./components/Header";
 import { Calculator, type Step } from "./components/Calculator";
 import { Compare } from "./components/Compare";
 import { Search } from "./components/Search";
+import { Stats } from "./components/Stats";
 import type { ChatMessage } from "./components/FollowUpChat";
 import { InfoIcon } from "./components/icons";
 import { defaultValues, type FormValues, type Situation } from "./data/situations";
 import { COMPARISONS } from "./data/placeholder/comparisons";
 
-const tabFromHash = (): Tab => (location.hash === "#compare" ? "compare" : location.hash === "#search" ? "search" : "calc");
+const tabFromHash = (): Tab =>
+  location.hash === "#compare"
+    ? "compare"
+    : location.hash === "#search"
+      ? "search"
+      : location.hash === "#stats" || location.pathname === "/stats"
+        ? "stats"
+        : "calc";
 
 export default function App() {
   const { t } = useI18n();
@@ -56,7 +64,9 @@ export default function App() {
           </div>
         )}
         <div className="view">
-          {tab === "search" ? (
+          {tab === "stats" ? (
+            <Stats />
+          ) : tab === "search" ? (
             <Search />
           ) : tab === "calc" ? (
             <Calculator

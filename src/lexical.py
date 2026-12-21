@@ -5,7 +5,7 @@ The same index runs in two places:
 * here, for the agent's ``search_law`` tool when no Cloudflare keys are set
   (``src/rag.py`` picks the backend), built in memory from the chunk files;
 * in the browser: ``scripts/build_search_index.py`` writes it to
-  ``frontend/public/search-index.json`` and ``frontend/src/lib/search.ts``
+  ``web/public/search-index.json`` and ``web/src/lib/search.ts``
   scores queries against it.
 
 Both sides must tokenize identically, so the rules are kept short and spelled

@@ -1,0 +1,105 @@
+# Build the site and the managed API, check the 250 MB Free-plan limit, deploy to the Static Web App.
+#
+# Sign-in: GitHub OIDC only. The Static Web App's deployment authorization policy is "GitHub"
+# (no deployment token to store), and azure/login uses a federated credential on an Entra app
+# registration (no client secret). Repository variables, not secrets, hold the ids:
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP
+# The policies and the budget are subscription-scoped: Ahmed deploys them once from his own CLI,
+# so this workflow's identity only needs rights on the resource group.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "eval/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # OIDC tokens for azure/login and the SWA deploy
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  infra:
+    # Learning mode: Ahmed writes infra/main.bicep; this job only runs once it exists.
+    if: hashFiles('infra/main.bicep') != ''
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: What-if, then deploy (resource-group scope only)
+        run: |
+          az deployment group what-if -g "${{ vars.AZURE_RESOURCE_GROUP }}" -f infra/main.bicep -p infra/main.bicepparam
+          az deployment group create -g "${{ vars.AZURE_RESOURCE_GROUP }}" -f infra/main.bicep -p infra/main.bicepparam
+
+  deploy:
+    needs: infra
+    # still runs when infra was skipped (no Bicep yet), never after it failed
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Test
+        run: |
+          pip install -r requirements-dev.txt -r requirements-ingest.txt azure-functions==1.24.0 onnx==1.17.0
+          python -m pytest -q
+
+      - name: Build the site
+        working-directory: web
+        env:
+          VITE_API_URL: /api # same origin: SWA routes /api to the managed functions, so no CORS
+          VITE_RETRIEVAL_URL: /api
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/cache@v4
+        with:
+          path: models/multilingual-e5-small
+          key: e5-${{ vars.E5_REVISION || 'main' }}
+      - name: Fetch the e5 model
+        env:
+          E5_MODEL_DIR: models/multilingual-e5-small
+          E5_REVISION: ${{ vars.E5_REVISION }}
+          E5_SHA256_ONNX: ${{ vars.E5_SHA256_ONNX }}
+          E5_SHA256_TOKENIZER: ${{ vars.E5_SHA256_TOKENIZER }}
+        run: python -m scripts.fetch_model
+
+      - name: Package the API (pruned model, curated packages) and check the 250 MB limit
+        run: python -m scripts.package_api --model-dir models/multilingual-e5-small --out build/api --web web/dist
+
+      - name: Get a GitHub OIDC token for the SWA deploy
+        uses: actions/github-script@v7
+        id: idtoken
+        with:
+          script: return await core.getIDToken()
+          result-encoding: string
+
+      - name: Deploy to Azure Static Web Apps (Free)
+        uses: Azure/static-web-apps-deploy@v1
+        with:
+          action: upload
+          app_location: web/dist
+          api_location: build/api
+          skip_app_build: true # built above with the /api settings
+          skip_api_build: true # packages are already in .python_packages: Oryx would reinstall ~50 MB of unused ones
+          github_id_token: ${{ steps.idtoken.outputs.result }}

@@ -188,3 +188,11 @@ ins { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--o
 .meaning { margin: 8px 0 4px; }
 .meaning label { display: inline-flex; gap: 8px; align-items: center; font-weight: 600; cursor: pointer; min-height: 40px; }
 .meaning input { width: 18px; height: 18px; accent-color: var(--brand); }
+
+/* /stats */
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.stats { background: var(--card); border: 1.5px solid var(--line); border-radius: 16px; padding: 14px 18px 6px; }
+.stats h3 { margin: 0 0 6px; font-size: 16px; }
+.stats table { width: 100%; border-collapse: collapse; }
+.stats th, .stats td { padding: 8px 0; border-top: 1px solid var(--line); text-align: start; font-weight: 400; }
+.stats td { text-align: end; font-variant-numeric: tabular-nums; font-weight: 600; }

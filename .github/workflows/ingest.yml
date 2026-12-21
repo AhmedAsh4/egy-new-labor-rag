@@ -1,0 +1,70 @@
+# Load the laws into Cosmos DB: on pushes that change data/, by hand, and weekly.
+#
+# Runs scripts/ingest (parse -> chunk -> embed with e5 -> upsert with idempotent ids). Job state
+# lives in Cosmos ops/jobs: failed sources are retried up to 3 times, then marked "poison";
+# a poison source turns the run red (exit 2) but never stops the other sources.
+# Sign-in: azure/login with OIDC; the app registration holds the Cosmos DB Built-in Data
+# Contributor role on the account. No account key exists (disableLocalAuth).
+name: Ingest
+
+on:
+  push:
+    branches: [main]
+    paths: ["data/**", "scripts/ingest/**", "src/corpus.py", "src/chunking.py"]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Re-run sources whose files haven't changed
+        type: boolean
+        default: false
+      only:
+        description: Source ids to run, space-separated (empty = all)
+        type: string
+        default: ""
+  schedule:
+    - cron: "17 3 * * 0" # weekly re-check, Sunday 03:17 UTC
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements-ingest.txt
+      - uses: actions/cache@v4
+        with:
+          path: models/multilingual-e5-small
+          key: e5-${{ vars.E5_REVISION || 'main' }}
+      - name: Fetch the e5 model
+        env:
+          E5_MODEL_DIR: models/multilingual-e5-small
+          E5_REVISION: ${{ vars.E5_REVISION }}
+          E5_SHA256_ONNX: ${{ vars.E5_SHA256_ONNX }}
+          E5_SHA256_TOKENIZER: ${{ vars.E5_SHA256_TOKENIZER }}
+        run: python -m scripts.fetch_model
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Ingest
+        env:
+          COSMOS_ENDPOINT: ${{ vars.COSMOS_ENDPOINT }}
+          E5_MODEL_DIR: models/multilingual-e5-small
+          FORCE: ${{ inputs.force && '--force' || '' }}
+          ONLY: ${{ inputs.only }}
+          RECHECK: ${{ github.event_name == 'schedule' && '--recheck' || '' }}
+        run: python -m scripts.ingest $FORCE $RECHECK ${ONLY:+--only $ONLY}

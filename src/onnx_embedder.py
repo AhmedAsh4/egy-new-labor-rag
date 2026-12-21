@@ -2,7 +2,7 @@
 
 The retrieval service uses the same 8-bit ONNX export the browser loads
 (Xenova/multilingual-e5-small), so its query vectors live in the same space as
-frontend/public/search-dense.json, and a phone no longer has to download the
+web/public/search-dense.json, and a phone no longer has to download the
 model. Needs ``onnxruntime`` and ``tokenizers`` (requirements-retrieval.txt) and
 a model directory holding:
 
@@ -50,7 +50,8 @@ def find_model(model_dir: str | Path) -> tuple[Path, Path]:
     d = Path(model_dir)
     tok = d / "tokenizer.json"
     onnx = next((d / f for f in MODEL_FILES if (d / f).exists()), None)
-    if not tok.exists() or onnx is None:
+    # The slim tokenizer alone is enough: the serverless API ships it without the 17 MB tokenizer.json.
+    if not (tok.exists() or (d / SLIM_FILE).exists()) or onnx is None:
         raise ModelMissing(f"No tokenizer.json and ONNX model in {d} (run the model-fetch job)")
     return tok, onnx
 

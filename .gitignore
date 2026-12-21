@@ -7,3 +7,7 @@ __pycache__/
 # LLM answers and failed replies from scripts/map_articles.py
 data/files/*.llm_cache.json
 data/files/*.llm_failures.jsonl
+
+# Azure build outputs and the downloaded model
+build/
+models/

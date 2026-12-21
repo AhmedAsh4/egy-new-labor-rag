@@ -657,8 +657,8 @@
  },
  "skipped": {
   "bm25+rewrite": "no LLM key (set GROQ_API_KEY)",
-  "dense-e5": "no frontend/public/search-dense.json (run python -m scripts.build_dense_index)",
-  "hybrid-e5": "no frontend/public/search-dense.json (run python -m scripts.build_dense_index)",
+  "dense-e5": "no web/public/search-dense.json (run python -m scripts.build_dense_index)",
+  "hybrid-e5": "no web/public/search-dense.json (run python -m scripts.build_dense_index)",
   "dense-bge-m3": "no Cloudflare keys (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN)",
   "hybrid-bge-m3": "no Cloudflare keys (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN)"
  },

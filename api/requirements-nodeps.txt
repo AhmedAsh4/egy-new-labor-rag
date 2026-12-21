@@ -1,0 +1,4 @@
+# Installed with --no-deps: their declared dependencies aren't used at inference time and
+# would add ~50 MB (onnxruntime -> sympy, coloredlogs, protobuf; tokenizers -> huggingface_hub, hf_xet).
+onnxruntime==1.20.1
+tokenizers==0.23.3

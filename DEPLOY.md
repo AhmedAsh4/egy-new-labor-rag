@@ -100,7 +100,7 @@ in if you want account notices.
 docker compose --profile prod --profile jobs build          # ~10 min on the micro VM; uses swap
 
 docker compose --profile jobs run --rm model-fetch          # ~135 MB from huggingface.co -> models volume
-docker compose --profile jobs run --rm dense-index          # ~30 s, ~320 MB: frontend/public/search-dense.json
+docker compose --profile jobs run --rm dense-index          # ~30 s, ~320 MB: web/public/search-dense.json
 docker compose --profile prod build web                     # ship the new vectors to browsers too
 ```
 

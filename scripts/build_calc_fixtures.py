@@ -1,6 +1,6 @@
 """Record the Python calculators' results for the TypeScript port to reproduce.
 
-Writes tests/data/calc_cases.json. frontend/src/lib/law/__tests__ replays
+Writes tests/data/calc_cases.json. web/src/lib/law/__tests__ replays
 every case and must get the same amounts, step amounts, articles, open
 questions and extra values. tests/test_calc_fixtures.py fails if the file is
 out of date, so rerun this after changing a calculator:

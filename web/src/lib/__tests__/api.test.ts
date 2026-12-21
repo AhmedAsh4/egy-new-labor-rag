@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ask, parseAskResponse } from "../api";
+import { ask, parseAskResponse, parseNotice } from "../api";
 
 describe("/ask client", () => {
   it("parses the FastAPI response shape", () => {
@@ -19,5 +19,17 @@ describe("/ask client", () => {
     const r = await ask("q", "ctx", "en");
     expect(r.stub).toBe(true);
     expect(r.answer).toMatch(/placeholder/i);
+  });
+
+  it("shows the server's busy or limit message instead of failing", () => {
+    expect(parseNotice({ detail: "The demo is busy", answer: "الديمو عليه ضغط" })).toEqual({
+      answer: "الديمو عليه ضغط",
+      relatedQuestions: [],
+      stub: false,
+      notice: true,
+    });
+    expect(parseNotice({ detail: "You've asked a lot this hour" })?.answer).toBe("You've asked a lot this hour");
+    expect(parseNotice({})).toBeNull();
+    expect(parseNotice(null)).toBeNull();
   });
 });

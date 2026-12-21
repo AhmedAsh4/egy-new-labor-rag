@@ -2,7 +2,8 @@
 #
 #   retrieval  BM25 + e5-small (ONNX Runtime) + RRF        requirements-retrieval.txt
 #   agent      LangGraph + Groq, searches via retrieval    requirements-agent.txt
-#   jobs       index / mapping / dense vectors / eval      both of the above
+#   jobs       index / mapping / dense vectors / eval,     both of the above + requirements-ingest.txt
+#              and the Azure ingestion (scripts/ingest)
 #   test       offline pytest                              jobs + requirements-dev.txt
 #
 # Every image runs as uid 1000 and holds no secret: the Groq key arrives at run
@@ -28,7 +29,7 @@ COPY src/ src/
 COPY data/files/chunks.json data/files/chunks_12_2003.json data/files/
 USER app
 ENV E5_MODEL_DIR=/models/multilingual-e5-small \
-    DENSE_FILE=/app/frontend/public/search-dense.json
+    DENSE_FILE=/app/web/public/search-dense.json
 EXPOSE 8001
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=4)"]
@@ -48,13 +49,14 @@ CMD ["uvicorn", "src.api:app", "--host", "0.0.0.0", "--port", "8000", "--workers
 
 # ---- jobs: one-shot scripts ------------------------------------------------
 FROM python AS jobs
-COPY requirements-agent.txt requirements-retrieval.txt ./
-RUN pip install -r requirements-agent.txt -r requirements-retrieval.txt
+COPY requirements-agent.txt requirements-retrieval.txt requirements-ingest.txt ./
+RUN pip install -r requirements-agent.txt -r requirements-retrieval.txt -r requirements-ingest.txt
 COPY src/ src/
 COPY scripts/ scripts/
 COPY eval/ eval/
 COPY data/files/ data/files/
-RUN mkdir -p frontend/public && chown -R app:app /app
+COPY data/sources.json data/
+RUN mkdir -p web/public && chown -R app:app /app
 USER app
 ENV E5_MODEL_DIR=/models/multilingual-e5-small
 CMD ["python", "-c", "print('Pick a job: docker compose --profile jobs run --rm <indexer|mapper|model-fetch|dense-index|eval>')"]
@@ -65,6 +67,6 @@ USER root
 COPY requirements-dev.txt requirements.txt pytest.ini ./
 RUN pip install pytest==8.3.4 httpx onnx==1.17.0
 COPY tests/ tests/
-COPY frontend/public/search-index.json frontend/public/
+COPY web/public/search-index.json web/public/
 USER app
 CMD ["pytest", "-q"]

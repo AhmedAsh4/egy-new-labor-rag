@@ -4,8 +4,8 @@
 |---|---|---|---|---|---|---|
 | bm25 | 0.69 | 0.70 | 0.57 | 0.97 | 0.67 | 0.00 |
 | bm25+rewrite | pending | | | | | (no LLM key (set GROQ_API_KEY)) |
-| dense-e5 | pending | | | | | (no frontend/public/search-dense.json (run python -m scripts.build_dense_index)) |
-| hybrid-e5 | pending | | | | | (no frontend/public/search-dense.json (run python -m scripts.build_dense_index)) |
+| dense-e5 | pending | | | | | (no web/public/search-dense.json (run python -m scripts.build_dense_index)) |
+| hybrid-e5 | pending | | | | | (no web/public/search-dense.json (run python -m scripts.build_dense_index)) |
 | dense-bge-m3 | pending | | | | | (no Cloudflare keys (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN)) |
 | hybrid-bge-m3 | pending | | | | | (no Cloudflare keys (CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN)) |
 

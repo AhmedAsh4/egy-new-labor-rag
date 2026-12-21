@@ -1,0 +1,14 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "COSMOS_ENDPOINT": "https://localhost:8081",
+    "COSMOS_KEY": "<the emulator's published well-known key; never a real account key>",
+    "E5_MODEL_DIR": "../models/multilingual-e5-small",
+    "LLM_PROVIDER": "gemini",
+    "LLM_FALLBACK": "groq",
+    "GEMINI_API_KEY": "",
+    "GROQ_API_KEY": "",
+    "RATE_SALT": "any-local-string"
+  }
+}

@@ -6,6 +6,78 @@ A Retrieval-Augmented Generation (RAG) system for answering questions about the 
 > figures may be wrong, and some calculations rest on stated assumptions where the law is silent (see
 > [Calculation tools](#-calculation-tools)). For a real problem, ask a lawyer or the labour office.
 
+## ☁️ Azure deployment at $0 a month
+
+The public demo is designed to run on Azure's always-free offerings only (pay-as-you-go, no trial
+credit): an **Azure Static Web App on the Free plan**, whose managed functions are the API, and
+**one Cosmos DB for NoSQL account on the free tier**. The LLM and the ingestion run outside Azure,
+also free. [COST.md](COST.md) lists every resource, its free limit and what happens at it;
+[docs/azure/setup.md](docs/azure/setup.md) is the order to set it up in;
+[docs/azure/infra-checklist.md](docs/azure/infra-checklist.md) lists the resources and properties for the Bicep.
+
+```mermaid
+flowchart LR
+    user(["Visitor's browser"]) -->|HTTPS| swa
+    subgraph azure ["Azure: Policy + a $1 budget"]
+        subgraph swa ["Static Web App, Free"]
+            web["web/: React site<br/>BM25 in the browser as a fallback"]
+            api["/api: Python managed functions<br/>e5 query embedding, BM25, RRF,<br/>abstain gate, rate limits"]
+        end
+        subgraph cosmos ["Cosmos DB free tier: 1000 RU/s, 25 GB"]
+            chunks[("rag/chunks<br/>400 RU/s, vector index")]
+            ops[("ops, 600 RU/s shared<br/>jobs, ratelimit, telemetry, sources")]
+        end
+    end
+    api -->|VectorDistance query| chunks
+    api -->|counters, telemetry| ops
+    api -->|one call per question| llm["Gemini free tier<br/>Groq as fallback"]
+    gha["GitHub Actions<br/>ingest, weekly re-check, deploy"] -->|OIDC, upsert| chunks
+    gha -->|job status| ops
+    gha -->|OIDC deploy| swa
+```
+
+**Why each choice beats the paid alternative at this scale**
+
+| Need | Choice | Paid alternative | Why the free one wins here |
+|---|---|---|---|
+| Hosting + API | SWA Free with managed functions | App Service, Container Apps, a Function App (+ Storage) | One free resource serves the site and the API; Free stops at its limits instead of billing. |
+| Vector store | Cosmos DB free tier, built-in vector search | Azure AI Search | ~585 vectors need no search cluster; AI Search's smallest paid tier costs more a month than this project's whole budget. |
+| Keyword search | BM25 bundled in the function | Cosmos full-text search | Cosmos full-text search doesn't support Arabic; the BM25 index is 1 MB and already shared with the browser. |
+| Query embeddings | multilingual-e5-small (8-bit ONNX) in the function, vocabulary pruned to 66 MB | Azure OpenAI embeddings | No per-call cost or rate limit, and it's the model the browser and the vectors already use (recall@5 0.83 hybrid vs 0.69 BM25). |
+| LLM | Gemini free tier, Groq fallback | Azure OpenAI | No billing account attached, so quota runs out instead of billing; one call per question, none for off-topic questions. |
+| Queue | a `jobs` container (status, retries, poison) | Service Bus | Two sources and a weekly run don't need a broker. |
+| Monitoring | telemetry container + `/stats` | Application Insights | App Insights' daily cap is approximate, so it can't promise $0. |
+| Secrets | SWA app settings + GitHub OIDC | Key Vault | Managed functions can't use Key Vault references, and CI needs no stored Azure password at all. |
+
+**Security notes**
+
+- SWA managed functions have **no managed identity**. The API signs in to Cosmos as an Entra
+  service principal whose client secret is an SWA app setting (set from the CLI, never committed).
+  Its custom data-plane role can read `rag/chunks` and write only `ops/*`.
+  The spec's "read-only key" can't write the rate-limit counters, so it was replaced by this.
+- The Cosmos account has `disableLocalAuth: true`: **no account keys exist** to leak.
+- Ingestion and deploys use **GitHub OIDC** federated credentials: no Azure password or deployment token is stored anywhere.
+- LLM keys live in SWA app settings only. `.env.example` lists every setting with no values.
+- No raw IP is stored: rate-limit keys are salted hashes, deleted by TTL after an hour.
+- **On a paid tier** this would change: a standalone Function App or Container App with a
+  **managed identity** and Cosmos **RBAC** (no client secret at all), Key Vault references for the
+  LLM keys, and a private endpoint taking Cosmos off the public internet. Each of those costs money,
+  which is why they aren't used.
+
+**Failure tests**
+
+| # | Test | Where it runs | Result |
+|---|---|---|---|
+| 1 | A malformed PDF becomes `poison` after 3 attempts; the batch goes on | `tests/test_ingest.py` | passes (offline) |
+| 2 | An LLM 429 or timeout returns "the demo is busy" (HTTP 503 with the message) | `tests/test_cloud_api.py` | passes (offline): Gemini fails, Groq is tried, then the message |
+| 3 | A Cosmos 429 is retried by the SDK with no data loss (chunks at the 400 RU/s minimum) | `scripts/throttle_test.py` | written; needs the real account (the emulator doesn't throttle) |
+| 4 | The same file twice gives no duplicate chunks | `tests/test_ingest.py`, and the emulator | passes: a re-run writes 0, a forced re-run writes 0, a copy under another id is marked `duplicate`; 585 chunks before and after on the emulator |
+| 5 | Creating a Storage account is denied by policy | your CLI, after the guardrails | pending: needs the subscription |
+
+Run the Azure path locally at no cost with the Cosmos DB emulator
+(`docker compose --profile cosmos ...`, see [compose.yaml](compose.yaml)). Retrieval through the
+emulator's real vector index gives the same recall@5 (0.83) as the in-memory tests.
+
 ## 📊 Evaluation
 
 How well does it find the right article, and does it stay honest when the law has no answer?
@@ -67,7 +139,7 @@ that cites it. Its scoring is tested offline with scripted models (`tests/test_a
 
 ```bash
 pip install -r requirements-embed.txt
-python -m scripts.build_dense_index          # browser vectors, then commit frontend/public/search-dense.json
+python -m scripts.build_dense_index          # browser vectors, then commit web/public/search-dense.json
 python -m scripts.eval_retrieval             # BM25, +rewrite, e5 and bge-m3 rows as keys allow
 python -m scripts.eval_answers               # needs GROQ_API_KEY
 ```
@@ -257,7 +329,7 @@ GET http://localhost:8000/health
 - **LLM**: any OpenAI-compatible chat endpoint (`LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`); default Groq `openai/gpt-oss-120b`
 - **Agent**: LangGraph (tool calling, citation check)
 - **Backend**: FastAPI
-- **Frontend**: React + Vite (`frontend/`, for Cloudflare Pages); the older Streamlit app is in `src/app.py`
+- **Frontend**: React + Vite (`web/`, deployed to Azure Static Web Apps); the older Streamlit app is in `src/app.py`
 
 ## 📊 Agent pipeline
 
@@ -297,14 +369,14 @@ so every result says which parts rest on it:
 Readings of the text that should be checked by hand have `kind="check"`. List
 both with `python -m src.calculators`.
 
-**In the browser.** `frontend/src/lib/law/` is a TypeScript port of the same
+**In the browser.** `web/src/lib/law/` is a TypeScript port of the same
 calculators (plus `leave_pay` and `wages_due`, which the guided flow needs), so
 the static site's Calculate tab gives real results with no server. It uses exact
 fraction arithmetic and rounds half up to the piastre like the Python `Decimal`
 code. `python -m scripts.build_calc_fixtures` records 32 cases covering every
 calculator branch and all four assumptions into `tests/data/calc_cases.json`;
 `tests/test_calc_fixtures.py` checks the file is current, and
-`frontend/src/lib/law/__tests__/parity.test.ts` replays it through the TS port
+`web/src/lib/law/__tests__/parity.test.ts` replays it through the TS port
 (amounts, step amounts, articles, open questions and extra values must match).
 After changing a rule, change both versions and rebuild the fixtures.
 
@@ -319,7 +391,7 @@ rankers like rises to the top, and a strong hit from either one still counts.
 | Where | Keyword side | Dense side | Without the dense side |
 |---|---|---|---|
 | Agent / API (`src/rag.py`) | BM25 (`src/lexical.py`) | bge-m3 vectors in `data/files/index.npz`, queries embedded on Cloudflare Workers AI | BM25 only |
-| Browser (Search tab) | BM25 (`frontend/src/lib/search.ts`) | multilingual-e5-small vectors in `frontend/public/search-dense.json`, queries embedded in the browser | BM25 only |
+| Browser (Search tab) | BM25 (`web/src/lib/search.ts`) | multilingual-e5-small vectors in `web/public/search-dense.json`, queries embedded in the browser | BM25 only |
 | Retrieval service (`src/retrieval_service.py`, Compose) | BM25 | the same e5-small vectors, queries embedded on the server with the 8-bit ONNX model | BM25 only |
 
 In the Compose stack the agent searches through the retrieval service
@@ -335,7 +407,7 @@ and an LLM key, dialect and English questions are rewritten into formal Arabic
 for BM25 (dense search keeps the original); any failure searches the raw query.
 
 **Keyword index.** `python -m scripts.build_search_index` turns the chunks of
-both laws into `frontend/public/search-index.json` (about 850 KB, 180 KB gzipped).
+both laws into `web/public/search-index.json` (about 850 KB, 180 KB gzipped).
 Python and the browser normalise Arabic the same way and use the light10 stemmer.
 On its own it is keyword search: formal Arabic words like the law's own find the
 right articles, while dialect or English queries find little.
@@ -345,8 +417,8 @@ the cloud workspace, so the browser's vectors are built elsewhere and committed:
 
 ```bash
 pip install -r requirements-embed.txt          # sentence-transformers
-python -m scripts.build_dense_index --check    # writes frontend/public/search-dense.json
-git add frontend/public/search-dense.json
+python -m scripts.build_dense_index --check    # writes web/public/search-dense.json
+git add web/public/search-dense.json
 ```
 
 Articles longer than e5's 512-token window (a few dozen of 576 by a rough count; art. 1 runs past 1,200
@@ -375,7 +447,7 @@ keyword-only search on mobile.
 
 **Parity.** `tests/data/search_cases.json` pins the BM25 rankings and
 `tests/data/hybrid_cases.json` pins RRF, dense ranking and hybrid results (with
-fixed random vectors) between `src/hybrid.py` and `frontend/src/lib/hybrid.ts`.
+fixed random vectors) between `src/hybrid.py` and `web/src/lib/hybrid.ts`.
 `python -m scripts.build_search_index` rewrites both.
 
 Rebuild the index whenever the chunks change (a test fails until you do).

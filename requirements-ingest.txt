@@ -1,0 +1,10 @@
+# scripts/ingest (GitHub Actions, or a PC): parse, chunk, embed with e5 ONNX, upsert to Cosmos.
+numpy==1.26.4
+onnxruntime==1.20.1
+tokenizers==0.23.3
+azure-cosmos==4.17.2
+azure-identity==1.27.1
+# only for "gazette-pdf" sources
+pdfplumber==0.11.4
+arabic-reshaper==3.0.0
+python-bidi==0.6.3

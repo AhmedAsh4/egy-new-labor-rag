@@ -1,0 +1,22 @@
+{
+  "comment": "What scripts/ingest loads into Cosmos. id is stable: chunk ids are hash(id + model + row + text), so re-runs never duplicate. format picks the parser.",
+  "sources": [
+    {
+      "id": "law-14-2025",
+      "law": "14/2025",
+      "path": "data/files/labor law.txt",
+      "format": "gazette-text",
+      "chunks": "data/files/chunks.json",
+      "origin": "Official Gazette, issue 18 (bis), 3 May 2025; text extracted from data/files/labor law.pdf"
+    },
+    {
+      "id": "law-12-2003",
+      "law": "12/2003",
+      "path": "data/files/old_law/law-12-2003.txt",
+      "format": "old-law-text",
+      "chunks": "data/files/chunks_12_2003.json",
+      "origin": "Manshurat Qanuniya, as amended by Law 180/2008",
+      "url": "https://manshurat.org/node/63713"
+    }
+  ]
+}

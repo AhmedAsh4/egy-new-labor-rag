@@ -5,7 +5,7 @@ multilingual-e5-small reads at most 512 tokens, so the tail of a long article
 article whose embedding text is over the budget becomes several windows of
 words that overlap a little; every window repeats the article's label and
 headings, and keeps the parent's id so search results dedupe back to the
-article (src/hybrid.py, frontend/src/lib/hybrid.ts) and citations stay
+article (src/hybrid.py, web/src/lib/hybrid.ts) and citations stay
 "[Article 1]".
 
 Token counts come from the embedder's own tokenizer when there is one

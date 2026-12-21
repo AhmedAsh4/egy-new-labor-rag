@@ -9,7 +9,7 @@ needs is present, and the report says why a row was skipped:
 * bm25                 always (no model, no key)
 * bm25+rewrite         LLM key set (LLM_API_KEY or GROQ_API_KEY): dialect/English
                        questions are rewritten into formal Arabic first
-* dense-e5, hybrid-e5  frontend/public/search-dense.json (or DENSE_FILE) and a query model:
+* dense-e5, hybrid-e5  web/public/search-dense.json (or DENSE_FILE) and a query model:
                        the ONNX export in E5_MODEL_DIR (as the retrieval service), else
                        sentence-transformers
                        (pip install -r requirements-embed.txt); the browser's setup
@@ -42,7 +42,7 @@ from src.rag import DEFAULT_CHUNKS, DEFAULT_INDEX
 ROOT = Path(__file__).resolve().parent.parent
 QUESTIONS = ROOT / "eval/questions.json"
 RESULTS = ROOT / "eval/results"
-DENSE_FILE = Path(os.environ.get("DENSE_FILE") or ROOT / "frontend/public/search-dense.json")
+DENSE_FILE = Path(os.environ.get("DENSE_FILE") or ROOT / "web/public/search-dense.json")
 LAW = "14/2025"
 KS = (5, 10)
 
@@ -131,7 +131,7 @@ def build_systems(lexical: LexicalIndex) -> list[System]:
 
     # browser setup: e5-small vectors + local query embedding
     if not DENSE_FILE.exists():
-        reason = "no frontend/public/search-dense.json (run python -m scripts.build_dense_index)"
+        reason = "no web/public/search-dense.json (run python -m scripts.build_dense_index)"
         systems += [System("dense-e5", None, reason), System("hybrid-e5", None, reason)]
     else:
         dense = DenseIndex.load(DENSE_FILE)

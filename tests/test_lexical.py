@@ -11,7 +11,7 @@ from tests.fakes import FakeEmbedder
 
 ROOT = Path(__file__).resolve().parent.parent
 PATHS = [ROOT / p for p in DEFAULT_CHUNKS]
-PUBLIC = ROOT / "frontend/public/search-index.json"
+PUBLIC = ROOT / "web/public/search-index.json"
 CASES = ROOT / "tests/data/search_cases.json"
 
 

@@ -12,10 +12,15 @@
 #
 # One-shot jobs (never long-running):
 #   docker compose --profile jobs run --rm model-fetch   # e5 ONNX model -> models volume (~135 MB)
-#   docker compose --profile jobs run --rm dense-index   # article vectors -> frontend/public/search-dense.json
+#   docker compose --profile jobs run --rm dense-index   # article vectors -> web/public/search-dense.json
 #   docker compose --profile jobs run --rm indexer       # bge-m3 index.npz (Cloudflare keys)
 #   docker compose --profile jobs run --rm mapper        # article_map.json (LLM key, or --no-llm)
 #   docker compose --profile jobs run --rm eval          # eval/results/retrieval.{json,md}
+# Azure path, locally and at no cost (Cosmos DB emulator; the same layout and code as on Azure):
+#   docker compose --profile cosmos up -d cosmos            # emulator on 127.0.0.1:8081, explorer :1234
+#   docker compose --profile cosmos run --rm cosmos-init    # databases + containers (refuses a real account)
+#   docker compose --profile cosmos run --rm ingest-local   # scripts/ingest into the emulator
+#   then the API: cd api && func start (local.settings.example.json), the site: npx swa start
 # Tests (offline: no network at all):
 #   docker compose --profile test run --rm tests
 #   docker compose --profile test run --rm web-test
@@ -140,7 +145,7 @@ services:
       OMP_NUM_THREADS: "1"
     volumes:
       - models:/models:ro
-      - ./frontend/public:/app/frontend/public:ro   # search-dense.json from the dense-index job
+      - ./web/public:/app/web/public:ro   # search-dense.json from the dense-index job
     networks: [edge, backend]
     mem_limit: 448m      # measured: ~270 MB steady, 355 MB peak while loading the model
     memswap_limit: 640m
@@ -204,7 +209,7 @@ services:
     command: ["python", "-m", "scripts.build_dense_index", "--onnx", "/models/multilingual-e5-small"]
     volumes:
       - models:/models:ro
-      - ./frontend/public:/app/frontend/public
+      - ./web/public:/app/web/public
 
   indexer:
     <<: *python
@@ -224,12 +229,42 @@ services:
     <<: *python
     command: ["python", "-m", "scripts.eval_retrieval"]
     environment:
-      DENSE_FILE: /app/frontend/public/search-dense.json
+      DENSE_FILE: /app/web/public/search-dense.json
     secrets: [groq_api_key]
     volumes:
       - models:/models:ro
-      - ./frontend/public:/app/frontend/public:ro
+      - ./web/public:/app/web/public:ro
       - ./eval/results:/app/eval/results
+
+  # ---- Azure path, local: Cosmos DB emulator + ingestion ----------------------
+  cosmos:
+    # The Linux "vNext" emulator (preview). Plain HTTP on 8081; data is thrown away with the container.
+    image: mcr.microsoft.com/cosmosdb/linux/azure-cosmos-emulator:vnext-preview
+    profiles: ["cosmos"]
+    ports: ["127.0.0.1:8081:8081", "127.0.0.1:1234:1234"]
+    networks: [edge]
+    mem_limit: 2g
+
+  cosmos-init:
+    <<: *python
+    profiles: ["cosmos"]
+    command: ["python", "-m", "scripts.cosmos_local_init"]
+    environment: &emulator
+      COSMOS_ENDPOINT: http://cosmos:8081
+      # The emulator's fixed, publicly documented key; it only opens the local emulator.
+      COSMOS_KEY: ${COSMOS_EMULATOR_KEY:-}   # set COSMOS_EMULATOR_KEY in .env (from the emulator docs)
+    depends_on: [cosmos]
+
+  ingest-local:
+    <<: *python
+    profiles: ["cosmos"]
+    command: ["python", "-m", "scripts.ingest"]
+    environment:
+      <<: *emulator
+      E5_MODEL_DIR: /models/multilingual-e5-small
+    volumes:
+      - models:/models:ro
+    depends_on: [cosmos]
 
   # ---- tests (no network) ----------------------------------------------------
   tests:

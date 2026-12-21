@@ -1,4 +1,4 @@
-"""Embed every article for the browser's hybrid search: frontend/public/search-dense.json.
+"""Embed every article for the browser's hybrid search: web/public/search-dense.json.
 
 Run this where the model can be downloaded (a PC or Google Colab), then commit
 the output. It needs ``pip install -r requirements-embed.txt``; the first run
@@ -39,7 +39,7 @@ from src.rag import DEFAULT_CHUNKS
 from src.vector_index import corpus_fingerprint
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "frontend/public/search-dense.json"
+OUT = ROOT / "web/public/search-dense.json"
 
 MODEL = "intfloat/multilingual-e5-small"
 BROWSER_MODEL = "Xenova/multilingual-e5-small"
